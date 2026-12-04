@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: pipx install poetry==2.5.2
       - run: poetry check --lock
       - run: poetry sync
@@ -27,7 +27,7 @@ jobs:
       - name: Build and start the Compose service
         run: |
           install -d -m 700 .secrets
-          python -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())' > .secrets/credential_key
+          openssl rand -base64 32 | tr '/+' '_-' > .secrets/credential_key
           chmod 0444 .secrets/credential_key
           docker compose up --build --wait --wait-timeout 30
           curl --silent --show-error --max-time 3 --fail http://127.0.0.1:8000/healthz

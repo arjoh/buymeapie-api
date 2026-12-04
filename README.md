@@ -29,7 +29,7 @@ on the host, while the key file is readable by the API user inside the container
 ```sh
 cp .env.example .env
 install -d -m 700 .secrets
-python3 -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())' > .secrets/credential_key
+(set -C; openssl rand -base64 32 | tr '/+' '_-' > .secrets/credential_key)
 chmod 0444 .secrets/credential_key
 docker compose up --build -d
 ```
@@ -65,7 +65,7 @@ tracked in [issue #2](https://github.com/arjoh/buymeapie-api/issues/2) before re
 
 ## Development
 
-Use Python 3.12 and Poetry 2.5.2.
+Use Python 3.14 and Poetry 2.5.2.
 
 ```sh
 poetry sync

@@ -3,7 +3,7 @@ name = "buymeapie-api"
 version = "0.1.0"
 description = "Self-hosted API for Buy Me a Pie shopping lists"
 readme = "README.md"
-requires-python = ">=3.12,<4"
+requires-python = ">=3.14,<4"
 dependencies = [
   "cryptography>=50,<52",
   "fastapi>=0.141.1,<1",
@@ -28,7 +28,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.black]
 line-length = 79
-target-version = ["py312"]
+target-version = ["py314"]
 
 [tool.isort]
 profile = "black"

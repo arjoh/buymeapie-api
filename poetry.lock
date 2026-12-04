@@ -1287,7 +1287,6 @@ files = [
 
 [package.dependencies]
 anyio = ">=4.0.0,<5"
-typing-extensions = {version = ">=4.10.0", markers = "python_version < \"3.13\""}
 
 [package.extras]
 full = ["httpx (>=0.27.0,<0.29.0)", "httpx2 (>=2.0.0)", "itsdangerous", "jinja2", "opentelemetry-api", "python-multipart (>=0.0.18)", "pyyaml"]
@@ -1359,5 +1358,5 @@ python-discovery = ">=1.6.1"
 
 [metadata]
 lock-version = "2.1"
-python-versions = ">=3.12,<4"
-content-hash = "2943321b03879943650f02bfa04da7f072f441fce4e664624bc05a3f5cdba4fb"
+python-versions = ">=3.14,<4"
+content-hash = "4784434a6695947967bda1c03951b955335d7194742d24219a8239227f3a3b5d"
