@@ -1,0 +1,10 @@
+.env
+.secrets/
+data/
+.venv/
+.coverage
+coverage.xml
+__pycache__/
+.pytest_cache/
+*.sqlite3*
+dist/
