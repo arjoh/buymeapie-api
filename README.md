@@ -20,17 +20,57 @@ match that app. Pass the access token on each request as
 `Authorization: Bearer <access-token>`. This repository provides the API and
 Swagger UI, and the calling app handles interactive login.
 
-## Docker Compose
+## First-time setup
 
-Copy `.env.example` to `.env` and set your issuer and resource identifier.
-Create a key once on the Docker host. The private directory protects the key
-on the host, while the key file is readable by the API user inside the container.
+From the repository root, copy `.env.example` to `.env` and set
+`OIDC_ISSUER` and `OIDC_AUDIENCE` to the values from the Pocket ID setup above.
+Create a Fernet key once. The private directory protects the key on the host
+while the file is readable by the API user inside Docker.
 
 ```sh
 cp .env.example .env
 install -d -m 700 .secrets
 (set -C; openssl rand -base64 32 | tr '/+' '_-' > .secrets/credential_key)
 chmod 0444 .secrets/credential_key
+```
+
+Keep the original key when reusing an existing database.
+
+## Run locally
+
+Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,
+run the following from the repository root in a POSIX shell such as Bash.
+
+```sh
+poetry env use 3.14
+poetry sync
+(
+  set -a
+  . ./.env
+  set +a
+  poetry run uvicorn buymeapie_api.app:create_app --factory --host 127.0.0.1 --port 8000 --reload
+)
+```
+
+Open [the API docs](http://127.0.0.1:8000/docs) or check
+`curl -fsS http://127.0.0.1:8000/healthz`. The app creates
+`data/accounts.sqlite3` on first startup. The health endpoint works without an
+access token. Account and list endpoints require a token from your Pocket ID client.
+
+### Debug in VS Code
+
+Open the repository folder in VS Code with the **Python** and **Python Debugger**
+extensions installed. Run **Python: Select Interpreter** and choose the
+environment reported by `poetry env info --executable`. In **Run and Debug**,
+select **Buy Me a Pie API** and press **F5**. The profile loads the same `.env`
+and listens on `127.0.0.1:8000`. Stop any CLI or Docker instance on that port
+before starting the debugger.
+
+## Docker Compose
+
+After completing the first-time setup on the Docker host, start the container.
+
+```sh
 docker compose up --build -d
 ```
 
