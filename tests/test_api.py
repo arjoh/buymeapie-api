@@ -41,6 +41,8 @@ def api(tmp_path, mocker):
         if path == "/bauth":
             return httpx.Response(200 if pin == "0159" else 401)
         if path == "/lists":
+            if pin != "0159":
+                return httpx.Response(401)
             return httpx.Response(200, json=[{"id": 1, "name": username}])
         if path.startswith("/lists/2/"):
             return httpx.Response(403)
@@ -101,6 +103,21 @@ def test_accounts_are_isolated(api):
     assert calls[-1] == ("alice@example.test", "GET", "/lists/2/items")
     assert b"alice@example.test" not in database.read_bytes()
     assert b"0159" not in database.read_bytes()
+
+
+def test_get_lists_uses_one_upstream_request(api):
+    client, headers, calls, _ = api
+    auth = headers()
+
+    assert link(client, auth, "alice").status_code == 200
+    assert calls == [
+        ("alice", "GET", "/bauth"),
+        ("alice", "GET", "/lists"),
+    ]
+    calls.clear()
+
+    assert client.get("/lists", headers=auth).status_code == 200
+    assert calls == [("alice", "GET", "/lists")]
 
 
 def test_link_replacement_and_removal(api):

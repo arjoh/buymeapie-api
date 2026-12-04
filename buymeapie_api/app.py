@@ -136,7 +136,7 @@ def create_app(
         payload: AccountInput, identity: Identity = Depends(can_write)
     ):
         account = Credentials(payload.username, payload.pin.get_secret_value())
-        upstream.lists(account)
+        upstream.lists(account, verify_login=True)
         store.save(identity, account)
         return AccountStatus(linked=True)
 

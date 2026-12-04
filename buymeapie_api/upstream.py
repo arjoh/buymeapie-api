@@ -37,7 +37,9 @@ class BuyMeAPie:
         self.transport = transport
 
     @contextmanager
-    def session(self, credentials: Credentials) -> Iterator[httpx.Client]:
+    def session(
+        self, credentials: Credentials, *, verify_login: bool = True
+    ) -> Iterator[httpx.Client]:
         with httpx.Client(
             base_url=BASE_URL,
             auth=(credentials.username, credentials.pin),
@@ -45,7 +47,8 @@ class BuyMeAPie:
             timeout=10,
             transport=self.transport,
         ) as client:
-            self.request(client, "GET", "/bauth")
+            if verify_login:
+                self.request(client, "GET", "/bauth")
             yield client
 
     @staticmethod
@@ -57,7 +60,7 @@ class BuyMeAPie:
             raise UpstreamError(504, "Buy Me a Pie timed out") from None
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
-            if status in {401, 403} and path == "/bauth":
+            if status in {401, 403} and path in {"/bauth", "/lists"}:
                 raise UpstreamError(
                     422, "Buy Me a Pie rejected the account credentials"
                 ) from None
@@ -79,8 +82,10 @@ class BuyMeAPie:
                 502, "Unexpected Buy Me a Pie response"
             ) from None
 
-    def lists(self, credentials: Credentials) -> list[ShoppingList]:
-        with self.session(credentials) as client:
+    def lists(
+        self, credentials: Credentials, *, verify_login: bool = False
+    ) -> list[ShoppingList]:
+        with self.session(credentials, verify_login=verify_login) as client:
             return self.parse(
                 self.request(client, "GET", "/lists"), list[ShoppingList]
             )
