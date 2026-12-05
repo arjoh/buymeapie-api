@@ -5,30 +5,56 @@ with Pocket ID and manages their own Buy Me a Pie connection through the API.
 Requests carry a Pocket ID access token. The service keeps account mappings in
 SQLite and encrypts the Buy Me a Pie username and PIN with Fernet.
 
-## Pocket ID
+## Pocket ID setup
 
-Use a Pocket ID release that supports registering APIs. Under **Administration →
-APIs**, add a resource identifier such as `https://groceries.example.com` and add
-`lists:read` and `lists:write` permissions. Grant an OIDC client **user-delegated**
-access to those permissions and restrict who can sign in. Use the exact resource
-identifier as `OIDC_AUDIENCE`. Set `OIDC_ISSUER` from the issuer's discovery
-document. The service expects Pocket ID's default RS256 access tokens.
+Use Pocket ID 2.10 or later. This API expects Pocket ID's default RS256 access
+tokens. For more detail, see [Pocket ID's API setup guide](https://pocket-id.org/docs/guides/apis).
 
-The calling app uses authorization code with PKCE and requests the resource plus
-the scopes `openid lists:read lists:write`. Configure its OIDC client callback to
-match that app. Pass the access token on each request as
-`Authorization: Bearer <access-token>`. This repository provides the API and
-Swagger UI, and the calling app handles interactive login.
+1. **Register the API.** In **Administration → APIs → Add API**, create an
+   API named `Buy Me a Pie`. Choose a resource identifier, for example
+   `https://groceries.example.com`. It identifies the token audience and
+   does not need to resolve to a website. Add two separate permission keys:
+   `lists:read` and `lists:write`. The display names can be anything.
+2. **Register the caller.** In **Administration → OIDC Clients**, create or
+   select the client that will call this API. Under **Access**, allow your
+   test account's group to sign in. Under **API access**, select the API
+   from step 1 and grant both permissions as **User-delegated access**.
+   For a terminal test, use a **Public client**, enable **Allow device
+   code sign-in**, and copy its Client ID. The device flow needs no callback.
+3. **Configure this service.** Copy `.env.example` to `.env`. Set
+   `OIDC_ISSUER` to the `issuer` from your Pocket ID discovery document
+   (`/.well-known/openid-configuration`) and `OIDC_AUDIENCE` to the exact
+   resource from step 1, without a trailing slash. If needed, set
+   `OIDC_JWKS_URL` to a reachable signing-key URL for that same issuer.
 
-## First-time setup
+A web or native client can use the authorization code flow with PKCE and its
+registered callback URL. It requests `resource` with the identifier from
+step 1 and `scope=openid lists:read lists:write`. API requests use
+`Authorization: Bearer <access-token>`.
 
-From the repository root, copy `.env.example` to `.env` and set
-`OIDC_ISSUER` and `OIDC_AUDIENCE` to the values from the Pocket ID setup above.
-Create a Fernet key once. The private directory protects the key on the host
-while the file is readable by the API user inside Docker.
+### Test from a terminal
+
+After generating the key and starting the API using the steps below, run
+the helper from the repository root with the public client's ID from step 2.
+It requires `curl` and `jq`.
 
 ```sh
-cp .env.example .env
+./scripts/login.sh YOUR_CLIENT_ID
+```
+
+Open the verification link, approve the request in Pocket ID, and press Enter
+in the terminal. The script prints the access token. Paste it into
+**Authorize** in the local Swagger UI and try `GET /account`. A response of
+`{"linked":false}` means the token worked and this account has no Buy Me a Pie
+link yet.
+
+## Create the encryption key
+
+After setting up `.env`, create a Fernet key once from the repository root.
+The private directory protects the key on the host while the file is readable
+by the API user inside Docker.
+
+```sh
 install -d -m 700 .secrets
 (set -C; openssl rand -base64 32 | tr '/+' '_-' > .secrets/credential_key)
 chmod 0444 .secrets/credential_key
@@ -39,17 +65,12 @@ Keep the original key when reusing an existing database.
 ## Run locally
 
 Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,
-run the following from the repository root in a POSIX shell such as Bash.
+run the following from the repository root.
 
 ```sh
 poetry env use 3.14
 poetry sync
-(
-  set -a
-  . ./.env
-  set +a
-  poetry run uvicorn buymeapie_api.app:create_app --factory --host 127.0.0.1 --port 8000 --reload
-)
+poetry run uvicorn buymeapie_api.app:create_app --factory --host 127.0.0.1 --port 8000 --env-file .env --reload --reload-dir buymeapie_api
 ```
 
 Open [the API docs](http://127.0.0.1:8000/docs) or check
@@ -62,9 +83,12 @@ access token. Account and list endpoints require a token from your Pocket ID cli
 Open the repository folder in VS Code with the **Python** and **Python Debugger**
 extensions installed. Run **Python: Select Interpreter** and choose the
 environment reported by `poetry env info --executable`. In **Run and Debug**,
-select **Buy Me a Pie API** and press **F5**. The profile loads the same `.env`
-and listens on `127.0.0.1:8000`. Stop any CLI or Docker instance on that port
-before starting the debugger.
+select **Buy Me a Pie API** and press **F5**. Uvicorn reads `.env` at startup
+and uses Watchfiles to reload the API when Python files in `buymeapie_api/`
+change. VS Code debugs the worker subprocess so breakpoints remain available
+after reload.
+Restart the debug session to apply changes to `.env`. Stop any CLI or Docker
+instance listening on `127.0.0.1:8000` before starting the debugger.
 
 ## Docker Compose
 
