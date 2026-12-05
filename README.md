@@ -79,11 +79,12 @@ run the following from the repository root.
 ```sh
 poetry env use 3.14
 poetry sync
-poetry run uvicorn buymeapie_api.app:create_app --factory --host 127.0.0.1 --port 8000 --env-file .env --reload --reload-dir buymeapie_api
+poetry run python scripts/run-local.py
 ```
 
-Open [the API docs](http://127.0.0.1:8000/docs) or check
-`curl -fsS http://127.0.0.1:8000/healthz`. The app creates
+Set `API_PORT` in `.env` to choose the local port (default `8000`). For example,
+with `API_PORT=16160`, open [the API docs](http://127.0.0.1:16160/docs) or check
+`curl -fsS http://127.0.0.1:16160/healthz`. The app creates
 `data/accounts.sqlite3` on first startup. The health endpoint works without an
 access token. Account and list endpoints require a token from your Pocket ID client.
 
@@ -108,12 +109,12 @@ existing `.venv`. With the direnv shell hook active, you can then run
 Open the repository folder in VS Code with the **Python** and **Python Debugger**
 extensions installed. Run **Python: Select Interpreter** and choose the
 environment reported by `poetry env info --executable`. In **Run and Debug**,
-select **Buy Me a Pie API** and press **F5**. Uvicorn reads `.env` at startup
-and uses Watchfiles to reload the API when Python files in `buymeapie_api/`
-change. VS Code debugs the worker subprocess so breakpoints remain available
-after reload.
+select **Buy Me a Pie API** and press **F5**. The debugger uses the same launcher
+as the terminal, which reads `.env` at startup. Uvicorn uses Watchfiles to reload
+the API when Python files in `buymeapie_api/` change. VS Code debugs the worker
+subprocess so breakpoints remain available after reload.
 Restart the debug session to apply changes to `.env`. Stop any CLI or Docker
-instance listening on `127.0.0.1:8000` before starting the debugger.
+instance using the configured port before starting the debugger.
 
 ## Docker Compose
 

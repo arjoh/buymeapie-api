@@ -5,20 +5,7 @@
       "name": "Buy Me a Pie API",
       "type": "debugpy",
       "request": "launch",
-      "module": "uvicorn",
-      "args": [
-        "buymeapie_api.app:create_app",
-        "--factory",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "8000",
-        "--env-file",
-        ".env",
-        "--reload",
-        "--reload-dir",
-        "buymeapie_api"
-      ],
+      "program": "${workspaceFolder}/scripts/run-local.py",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "subProcess": true
