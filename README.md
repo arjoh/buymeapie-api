@@ -34,12 +34,20 @@ step 1 and `scope=openid lists:read lists:write`. API requests use
 
 ### Test from a terminal
 
-After generating the key and starting the API using the steps below, run
-the helper from the repository root. Set `POCKET_ID_TEST_CLIENT_ID` in `.env`
-to the public client's ID from step 2. The helper requires `curl` and `jq`.
+After generating the key and starting the API, export `OIDC_ISSUER`,
+`OIDC_AUDIENCE`, and `POCKET_ID_TEST_CLIENT_ID` (the public client ID from
+step 2). The script reads only its process environment and requires `curl`
+and `jq`. If those variables are already exported, run `./scripts/login.sh`
+directly. If you keep them in the shell-compatible `.env` from this README,
+load it from the repository root in a subshell:
 
 ```sh
-./scripts/login.sh
+(
+  set -a
+  . ./.env
+  set +a
+  ./scripts/login.sh
+)
 ```
 
 Open the verification link, approve the request in Pocket ID, and press Enter

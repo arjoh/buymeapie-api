@@ -1,15 +1,9 @@
 #!/bin/sh
 set -eu
 
-CDPATH='' cd "$(dirname "$0")/.."
-if [ ! -r .env ]; then
-    printf 'Create .env from .env.example first.\n' >&2
-    exit 2
-fi
-. ./.env
-: "${OIDC_ISSUER:?Set OIDC_ISSUER in .env}"
-: "${OIDC_AUDIENCE:?Set OIDC_AUDIENCE in .env}"
-: "${POCKET_ID_TEST_CLIENT_ID:?Set POCKET_ID_TEST_CLIENT_ID in .env}"
+: "${OIDC_ISSUER:?Set OIDC_ISSUER in the environment}"
+: "${OIDC_AUDIENCE:?Set OIDC_AUDIENCE in the environment}"
+: "${POCKET_ID_TEST_CLIENT_ID:?Set POCKET_ID_TEST_CLIENT_ID in the environment}"
 issuer=${OIDC_ISSUER%/}
 
 request_json() {
