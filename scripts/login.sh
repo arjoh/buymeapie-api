@@ -23,8 +23,8 @@ device=$(request_json "$issuer/api/oidc/device/authorize" \
 verification_url=$(printf '%s\n' "$device" | jq -er '.verification_uri_complete // .verification_uri')
 user_code=$(printf '%s\n' "$device" | jq -er '.user_code')
 device_code=$(printf '%s\n' "$device" | jq -er '.device_code')
-printf 'Open %s\nIf prompted, enter code %s.\n' "$verification_url" "$user_code"
-printf 'Press Enter after approving the sign-in. '
+printf 'Open %s\nIf prompted, enter code %s.\n' "$verification_url" "$user_code" >&2
+printf 'Press Enter after approving the sign-in. ' >&2
 IFS= read -r answer
 
 tokens=$(request_json "$issuer/api/oidc/token" \
@@ -32,4 +32,8 @@ tokens=$(request_json "$issuer/api/oidc/token" \
     --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' \
     --data-urlencode "device_code=$device_code")
 access_token=$(printf '%s\n' "$tokens" | jq -er '.access_token')
-printf '\nAccess token for Swagger or curl:\n%s\n' "$access_token"
+if [ "${1:-}" = --token-only ]; then
+    printf '%s\n' "$access_token"
+else
+    printf '\nAccess token for Swagger or curl:\n%s\n' "$access_token"
+fi

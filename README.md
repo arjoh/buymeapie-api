@@ -149,8 +149,24 @@ optional `amount` string. When replacing an item, send its name, amount and
 
 The Buy Me a Pie client follows the request format documented by the
 [existing community implementation](https://github.com/glitchcrab/buy-me-a-pie-mcp).
-The upstream API is undocumented and can change. Run the live smoke test
-tracked in [issue #2](https://github.com/arjoh/buymeapie-api/issues/2) before relying on it for everyday lists.
+The upstream API is undocumented and can change.
+
+## Live smoke test
+
+Create an empty test list in Buy Me a Pie and set `SMOKE_LIST_ID` to its ID
+from `GET /lists`. Load your Pocket ID settings into the shell, for example
+with direnv, then run:
+
+```sh
+./scripts/smoke-test.sh
+```
+
+Approve the Pocket ID sign-in when prompted and enter the Buy Me a Pie login
+in your terminal. The script starts a local API on port 8001 and verifies
+every endpoint, including adding, changing, and deleting one test item.
+It removes the test link at the end and stops the server. For the test
+process, the script overrides `DATABASE_PATH` with a fresh temporary SQLite
+file. Set `SMOKE_PORT` if 8001 is in use.
 
 ## Development
 
