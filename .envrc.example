@@ -1,0 +1,11 @@
+dotenv_if_exists .env
+watch_file .venv/pyvenv.cfg
+
+# Reuse the project's Python environment after it has been created.
+if [[ -x .venv/bin/python3 ]]; then
+    export VIRTUAL_ENV="$(expand_path .venv)"
+    if ! has python3; then
+        PATH_add "$VIRTUAL_ENV/bin"
+    fi
+    layout python3
+fi

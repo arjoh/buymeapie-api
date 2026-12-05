@@ -38,7 +38,8 @@ After generating the key and starting the API, export `OIDC_ISSUER`,
 `OIDC_AUDIENCE`, and `POCKET_ID_TEST_CLIENT_ID` (the public client ID from
 step 2). The script reads only its process environment and requires `curl`
 and `jq`. If those variables are already exported, run `./scripts/login.sh`
-directly. If you keep them in the shell-compatible `.env` from this README,
+directly. See the [direnv setup](#optional-load-the-environment-with-direnv)
+below for automatic loading. If you keep them in the shell-compatible `.env` from this README,
 load it from the repository root in a subshell:
 
 ```sh
@@ -85,6 +86,22 @@ Open [the API docs](http://127.0.0.1:8000/docs) or check
 `curl -fsS http://127.0.0.1:8000/healthz`. The app creates
 `data/accounts.sqlite3` on first startup. The health endpoint works without an
 access token. Account and list endpoints require a token from your Pocket ID client.
+
+### Optional: load the environment with direnv
+
+If you use direnv, create a Python 3.14 virtual environment in `.venv`
+if you do not already have one. Copy the example and approve it with direnv:
+
+```sh
+python3.14 -m venv .venv
+cp .envrc.example .envrc
+direnv allow
+direnv exec . poetry sync
+```
+
+The example loads `.env` when it exists and uses `layout python3` with the
+existing `.venv`. With the direnv shell hook active, you can then run
+`./scripts/login.sh` directly from the project directory.
 
 ### Debug in VS Code
 

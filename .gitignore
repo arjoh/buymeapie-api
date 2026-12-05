@@ -1,4 +1,6 @@
 .env
+.envrc
+.direnv/
 .secrets/
 data/
 .venv/
