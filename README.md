@@ -35,11 +35,11 @@ step 1 and `scope=openid lists:read lists:write`. API requests use
 ### Test from a terminal
 
 After generating the key and starting the API using the steps below, run
-the helper from the repository root with the public client's ID from step 2.
-It requires `curl` and `jq`.
+the helper from the repository root. Set `POCKET_ID_TEST_CLIENT_ID` in `.env`
+to the public client's ID from step 2. The helper requires `curl` and `jq`.
 
 ```sh
-./scripts/login.sh YOUR_CLIENT_ID
+./scripts/login.sh
 ```
 
 Open the verification link, approve the request in Pocket ID, and press Enter
