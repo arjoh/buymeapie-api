@@ -32,6 +32,10 @@ class AccountStatus(BaseModel):
     linked: bool
 
 
+class NewList(BaseModel):
+    name: Name
+
+
 class NewItem(BaseModel):
     name: Name
     amount: str = Field(default="", max_length=100)
@@ -148,6 +152,17 @@ def create_app(
     @app.get("/lists", response_model=list[ShoppingList])
     def get_lists(identity: Identity = Depends(can_read)):
         return upstream.lists(linked_account(identity))
+
+    @app.post("/lists", response_model=ShoppingList, status_code=201)
+    def create_list(payload: NewList, identity: Identity = Depends(can_write)):
+        return upstream.create_list(linked_account(identity), payload.name)
+
+    @app.delete("/lists/{list_id}", status_code=204)
+    def delete_list(
+        list_id: ResourceId, identity: Identity = Depends(can_write)
+    ):
+        upstream.delete_list(linked_account(identity), list_id)
+        return Response(status_code=204)
 
     @app.get("/lists/{list_id}/items", response_model=list[Item])
     def get_items(list_id: ResourceId, identity: Identity = Depends(can_read)):

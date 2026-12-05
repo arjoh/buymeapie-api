@@ -90,6 +90,24 @@ class BuyMeAPie:
                 self.request(client, "GET", "/lists"), list[ShoppingList]
             )
 
+    def create_list(self, credentials: Credentials, name: str) -> ShoppingList:
+        with self.session(credentials) as client:
+            response = self.request(
+                client,
+                "POST",
+                "/lists",
+                json={
+                    "name": name,
+                    "items_purchased": 0,
+                    "items_not_purchased": 0,
+                },
+            )
+            return self.parse(response, ShoppingList)
+
+    def delete_list(self, credentials: Credentials, list_id: str) -> None:
+        with self.session(credentials) as client:
+            self.request(client, "DELETE", f"/lists/{list_id}")
+
     def items(self, credentials: Credentials, list_id: str) -> list[Item]:
         with self.session(credentials) as client:
             response = self.request(client, "GET", f"/lists/{list_id}/items")

@@ -43,8 +43,16 @@ def api(tmp_path, mocker):
         if path == "/lists":
             if pin != "0159":
                 return httpx.Response(401)
+            if request.method == "POST":
+                body = json.loads(request.content)
+                assert body == {
+                    "name": "Groceries",
+                    "items_purchased": 0,
+                    "items_not_purchased": 0,
+                }
+                return httpx.Response(201, json={"id": "new-list", **body})
             return httpx.Response(200, json=[{"id": 1, "name": username}])
-        if path.startswith("/lists/2/"):
+        if path == "/lists/2" or path.startswith("/lists/2/"):
             return httpx.Response(403)
         if request.method == "GET":
             return httpx.Response(
@@ -169,6 +177,39 @@ def test_permissions_and_missing_token(api):
         == 403
     )
     assert calls == []
+
+
+def test_list_mutations(api):
+    client, headers, calls, _ = api
+    auth = headers(scope="lists:write")
+    read_only = headers(scope="lists:read")
+    payload = {"name": " Groceries "}
+    path = "/lists/new-list"
+
+    assert client.post("/lists", headers=auth, json=payload).status_code == 409
+    assert client.delete(path, headers=auth).status_code == 409
+    assert link(client, auth, "alice").status_code == 200
+    calls.clear()
+    assert (
+        client.post("/lists", headers=read_only, json=payload).status_code
+        == 403
+    )
+    assert client.delete(path, headers=read_only).status_code == 403
+    assert client.delete("/lists/invalid!", headers=auth).status_code == 422
+    assert calls == []
+
+    created = client.post("/lists", headers=auth, json=payload)
+    assert created.status_code == 201
+    assert created.json() == {
+        "id": "new-list",
+        "name": "Groceries",
+        "items_purchased": 0,
+        "items_not_purchased": 0,
+    }
+    assert calls[-1] == ("alice", "POST", "/lists")
+    assert client.delete(path, headers=auth).status_code == 204
+    assert calls[-1] == ("alice", "DELETE", path)
+    assert client.delete("/lists/2", headers=auth).status_code == 404
 
 
 def test_item_operations(api):

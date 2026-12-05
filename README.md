@@ -143,13 +143,16 @@ account links.
 | `PUT /account` | `lists:write` | Verify and save a username and PIN |
 | `DELETE /account` | `lists:write` | Unlink the current user's Buy Me a Pie account |
 | `GET /lists` | `lists:read` | Fetch lists |
+| `POST /lists` | `lists:write` | Create an empty list |
+| `DELETE /lists/{list_id}` | `lists:write` | Delete a list and its items |
 | `GET /lists/{list_id}/items` | `lists:read` | Fetch items |
 | `POST /lists/{list_id}/items` | `lists:write` | Add an item |
 | `PUT /lists/{list_id}/items/{item_id}` | `lists:write` | Replace the name, amount and purchased status |
 | `DELETE /lists/{list_id}/items/{item_id}` | `lists:write` | Delete an item |
 
 The account request body has `username` and `pin` string fields. The PIN is a
-string so leading zeros are preserved. When adding an item pass `name` and an
+string so leading zeros are preserved. When creating a list, pass `name`. The
+response includes the new list ID. When adding an item pass `name` and an
 optional `amount` string. When replacing an item, send its name, amount and
 `purchased` boolean.
 
@@ -159,7 +162,8 @@ The upstream API is undocumented and can change.
 
 ## Live smoke test
 
-Load your Pocket ID settings into the shell, for example with direnv, then run:
+Export your local settings, including the Pocket ID settings and
+`CREDENTIAL_KEY_FILE`. You can use direnv to load them from `.env`. Then run:
 
 ```sh
 ./scripts/smoke-test.sh
@@ -176,7 +180,8 @@ changing, and deleting an item. Then it removes the test list and account link
 and stops the server. It also attempts to remove the new list if a later
 check fails.
 
-The script overrides `DATABASE_PATH` for the API process with a fresh temporary
+The API and login helper inherit the shell environment. The script overrides
+`DATABASE_PATH` for the API process with a fresh temporary
 SQLite file. Set `SMOKE_PORT` if 8001 is in use, or `SMOKE_LIST_NAME` to choose
 a different name for the disposable list.
 
