@@ -1,0 +1,38 @@
+name: CI
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      API_PORT: "16160"
+      OIDC_ISSUER: https://id.example.test
+      OIDC_AUDIENCE: https://groceries.example.test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pipx install poetry==2.5.2
+      - run: poetry check --lock
+      - run: poetry sync
+      - run: poetry run isort --check-only .
+      - run: poetry run black --check .
+      - run: poetry run flake8 .
+      - run: poetry run pytest
+      - name: Build and start the Compose service
+        run: |
+          install -d -m 700 .secrets
+          openssl rand -base64 32 | tr '/+' '_-' > .secrets/credential_key
+          chmod 0444 .secrets/credential_key
+          docker compose up --build --wait --wait-timeout 30
+          curl --silent --show-error --max-time 3 --fail "http://127.0.0.1:$API_PORT/healthz"
+      - if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down --volumes

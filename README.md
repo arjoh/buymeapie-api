@@ -1,3 +1,200 @@
 # Buy Me a Pie API
 
-A self-hosted API for Buy Me a Pie shopping lists.
+A self-hosted FastAPI service for existing Buy Me a Pie lists. Each user signs in
+with Pocket ID and manages their own Buy Me a Pie connection through the API.
+Requests carry a Pocket ID access token. The service keeps account mappings in
+SQLite and encrypts the Buy Me a Pie username and PIN with Fernet.
+
+## Pocket ID setup
+
+Use Pocket ID 2.10 or later. This API expects Pocket ID's default RS256 access
+tokens. For more detail, see [Pocket ID's API setup guide](https://pocket-id.org/docs/guides/apis).
+
+1. **Register the API.** In **Administration → APIs → Add API**, create an
+   API named `Buy Me a Pie`. Choose a resource identifier, for example
+   `https://groceries.example.com`. It identifies the token audience and
+   does not need to resolve to a website. Add two separate permission keys:
+   `lists:read` and `lists:write`. The display names can be anything.
+2. **Register the caller.** In **Administration → OIDC Clients**, create or
+   select the client that will call this API. Under **Access**, allow your
+   test account's group to sign in. Under **API access**, select the API
+   from step 1 and grant both permissions as **User-delegated access**.
+   For a terminal test, use a **Public client**, enable **Allow device
+   code sign-in**, and copy its Client ID. The device flow needs no callback.
+3. **Configure this service.** Copy `.env.example` to `.env`. Set
+   `OIDC_ISSUER` to the `issuer` from your Pocket ID discovery document
+   (`/.well-known/openid-configuration`) and `OIDC_AUDIENCE` to the exact
+   resource from step 1, without a trailing slash. If needed, set
+   `OIDC_JWKS_URL` to a reachable signing-key URL for that same issuer.
+
+A web or native client can use the authorization code flow with PKCE and its
+registered callback URL. It requests `resource` with the identifier from
+step 1 and `scope=openid lists:read lists:write`. API requests use
+`Authorization: Bearer <access-token>`.
+
+### Test from a terminal
+
+After generating the key and starting the API, export `OIDC_ISSUER`,
+`OIDC_AUDIENCE`, and `POCKET_ID_TEST_CLIENT_ID` (the public client ID from
+step 2). The script reads only its process environment and requires `curl`
+and `jq`. If those variables are already exported, run `./scripts/login.sh`
+directly. See the [direnv setup](#optional-load-the-environment-with-direnv)
+below for automatic loading. If you keep them in the shell-compatible `.env` from this README,
+load it from the repository root in a subshell:
+
+```sh
+(
+  set -a
+  . ./.env
+  set +a
+  ./scripts/login.sh
+)
+```
+
+Open the verification link, approve the request in Pocket ID, and press Enter
+in the terminal. The script prints the access token. Paste it into
+**Authorize** in the local Swagger UI and try `GET /account`. A response of
+`{"linked":false}` means the token worked and this account has no Buy Me a Pie
+link yet.
+
+## Create the encryption key
+
+After setting up `.env`, create a Fernet key once from the repository root.
+The private directory protects the key on the host while the file is readable
+by the API user inside Docker.
+
+```sh
+install -d -m 700 .secrets
+(set -C; openssl rand -base64 32 | tr '/+' '_-' > .secrets/credential_key)
+chmod 0444 .secrets/credential_key
+```
+
+Keep the original key when reusing an existing database.
+
+## Run locally
+
+Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,
+run the following from the repository root.
+
+```sh
+poetry env use 3.14
+poetry sync
+poetry run python scripts/run-local.py
+```
+
+Set `API_PORT` in `.env` to choose the local port (default `8000`). For example,
+with `API_PORT=16160`, open [the API docs](http://127.0.0.1:16160/docs) or check
+`curl -fsS http://127.0.0.1:16160/healthz`. The app creates
+`data/accounts.sqlite3` on first startup. The health endpoint works without an
+access token. Account and list endpoints require a token from your Pocket ID client.
+
+### Optional: load the environment with direnv
+
+If you use direnv, create a Python 3.14 virtual environment in `.venv`
+if you do not already have one. Copy the example and approve it with direnv:
+
+```sh
+python3.14 -m venv .venv
+cp .envrc.example .envrc
+direnv allow
+direnv exec . poetry sync
+```
+
+The example loads `.env` when it exists and uses `layout python3` with the
+existing `.venv`. With the direnv shell hook active, you can then run
+`./scripts/login.sh` directly from the project directory.
+
+### Debug in VS Code
+
+Open the repository folder in VS Code with the **Python** and **Python Debugger**
+extensions installed. Run **Python: Select Interpreter** and choose the
+environment reported by `poetry env info --executable`. In **Run and Debug**,
+select **Buy Me a Pie API** and press **F5**. The debugger uses the same launcher
+as the terminal, which reads `.env` at startup. Uvicorn uses Watchfiles to reload
+the API when Python files in `buymeapie_api/` change. VS Code debugs the worker
+subprocess so breakpoints remain available after reload.
+Restart the debug session to apply changes to `.env`. Stop any CLI or Docker
+instance using the configured port before starting the debugger.
+
+## Docker Compose
+
+After completing the first-time setup on the Docker host, start the container.
+
+```sh
+docker compose up --build -d
+```
+
+Set `API_PORT` in `.env` to choose the published port on the Docker host. It
+defaults to `8000`. For example, with `API_PORT=16160`, the API is reachable on
+`127.0.0.1:16160` on the host. The container still listens on port `8000`.
+Run `docker compose up -d` again after changing the port.
+
+Put the API behind HTTPS before sending access tokens or account details, for
+example via Tailscale Serve on the Docker host. Use `/healthz` to check
+availability and `/docs` to inspect the API. Back up the SQLite volume and
+retain the original encryption key separately. Both are needed to restore
+account links.
+
+## API
+
+| Method and path | Permission | Purpose |
+| --- | --- | --- |
+| `GET /account` | `lists:read` | Check whether the current user has linked a Buy Me a Pie account |
+| `PUT /account` | `lists:write` | Verify and save a username and PIN |
+| `DELETE /account` | `lists:write` | Unlink the current user's Buy Me a Pie account |
+| `GET /lists` | `lists:read` | Fetch lists |
+| `POST /lists` | `lists:write` | Create an empty list |
+| `DELETE /lists/{list_id}` | `lists:write` | Delete a list and its items |
+| `GET /lists/{list_id}/items` | `lists:read` | Fetch items |
+| `POST /lists/{list_id}/items` | `lists:write` | Add an item |
+| `PUT /lists/{list_id}/items/{item_id}` | `lists:write` | Replace the name, amount and purchased status |
+| `DELETE /lists/{list_id}/items/{item_id}` | `lists:write` | Delete an item |
+
+The account request body has `username` and `pin` string fields. The PIN is a
+string so leading zeros are preserved. When creating a list, pass `name`. The
+response includes the new list ID. When adding an item pass `name` and an
+optional `amount` string. When replacing an item, send its name, amount and
+`purchased` boolean.
+
+The Buy Me a Pie client follows the request format documented by the
+[existing community implementation](https://github.com/glitchcrab/buy-me-a-pie-mcp).
+The upstream API is undocumented and can change.
+
+## Live smoke test
+
+Export your local settings, including the Pocket ID settings and
+`CREDENTIAL_KEY_FILE`. You can use direnv to load them from `.env`. Then run:
+
+```sh
+./scripts/smoke-test.sh
+```
+
+Approve the Pocket ID sign-in when prompted and enter the Buy Me a Pie login
+in your terminal. The script starts its own REST API on port 8001 and uses
+the reserved list name `API smoke test`. If a list with that exact name
+already exists, the script deletes it, including its items, before creating
+an empty list with the same name. The script stops if multiple lists match.
+
+It uses the new list ID to exercise every REST endpoint, including adding,
+changing, and deleting an item. Then it removes the test list and account link
+and stops the server. It also attempts to remove the new list if a later
+check fails.
+
+The API and login helper inherit the shell environment. The script overrides
+`DATABASE_PATH` for the API process with a fresh temporary
+SQLite file. Set `SMOKE_PORT` if 8001 is in use, or `SMOKE_LIST_NAME` to choose
+a different name for the disposable list.
+
+## Development
+
+Use Python 3.14 and Poetry 2.5.2.
+
+```sh
+poetry sync
+poetry run pre-commit install
+poetry run pytest
+```
+
+Track work and requests in GitHub issues. Create a branch from `develop` for
+each change and open a PR back to `develop` that links the issue. Release by
+opening a PR from `develop` to `main`, and merge it after review and CI.
