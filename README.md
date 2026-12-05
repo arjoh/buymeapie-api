@@ -123,11 +123,16 @@ After completing the first-time setup on the Docker host, start the container.
 docker compose up --build -d
 ```
 
-Compose listens on `127.0.0.1:8000` by default. Put it behind HTTPS before sending
-access tokens or account details, for example via Tailscale Serve on the Docker
-host. Use `/healthz` to check availability and `/docs` to inspect the API. Back
-up the SQLite volume and retain the original encryption key separately. Both
-are needed to restore account links.
+Set `API_PORT` in `.env` to choose the published port on the Docker host. It
+defaults to `8000`. For example, with `API_PORT=16160`, the API is reachable on
+`127.0.0.1:16160` on the host. The container still listens on port `8000`.
+Run `docker compose up -d` again after changing the port.
+
+Put the API behind HTTPS before sending access tokens or account details, for
+example via Tailscale Serve on the Docker host. Use `/healthz` to check
+availability and `/docs` to inspect the API. Back up the SQLite volume and
+retain the original encryption key separately. Both are needed to restore
+account links.
 
 ## API
 
