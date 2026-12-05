@@ -160,11 +160,15 @@ Load your Pocket ID settings into the shell, for example with direnv, then run:
 ```
 
 Approve the Pocket ID sign-in when prompted and enter the Buy Me a Pie login
-in your terminal. The script starts its own REST API on port 8001 and creates
-a disposable Buy Me a Pie list named `API smoke test`. It uses the returned
-list ID to test every endpoint, including adding, changing, and deleting an
-item. It then removes that list and the test link and stops the server. It
-also attempts to remove the test list if a check fails after creation.
+in your terminal. The script starts its own REST API on port 8001 and uses
+the reserved list name `API smoke test`. If a list with that exact name
+already exists, the script deletes it, including its items, before creating
+an empty list with the same name. The script stops if multiple lists match.
+
+It uses the new list ID to exercise every REST endpoint, including adding,
+changing, and deleting an item. Then it removes the test list and account link
+and stops the server. It also attempts to remove the new list if a later
+check fails.
 
 The script overrides `DATABASE_PATH` for the API process with a fresh temporary
 SQLite file. Set `SMOKE_PORT` if 8001 is in use, or `SMOKE_LIST_NAME` to choose

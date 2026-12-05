@@ -77,7 +77,29 @@ printf '%s' "$account" | request 200 PUT /account \
     -H 'Content-Type: application/json' --data-binary @-
 json '.linked == true'
 
-list_id=$(fixture_list create "${SMOKE_LIST_NAME:-API smoke test}")
+request 200 GET /lists
+list_name="${SMOKE_LIST_NAME:-API smoke test}"
+if ! old_list_id=$(jq -r --arg name "$list_name" '
+    map(select(.name == $name)) |
+    if length > 1 then error("Multiple Buy Me a Pie lists use the test name")
+    elif length == 1 then .[0].id | tostring
+    else empty end
+' "$tmp/response"); then
+    exit 1
+fi
+if [ -n "$old_list_id" ]; then
+    printf 'Removing existing test list %s\n' "$old_list_id"
+    fixture_list delete "$old_list_id"
+    request 200 GET /lists
+    json --arg id "$old_list_id" 'all(.[]; (.id | tostring) != $id)'
+fi
+
+new_list_id=$(fixture_list create "$list_name")
+if json --arg id "$new_list_id" 'any(.[]; (.id | tostring) == $id)'; then
+    printf 'Buy Me a Pie returned an existing list ID; stopping without modifying it.\n' >&2
+    exit 1
+fi
+list_id=$new_list_id
 printf 'Created test list %s\n' "$list_id"
 items="/lists/$list_id/items"
 request 200 GET /lists
