@@ -71,6 +71,38 @@ chmod 0444 .secrets/credential_key
 
 Keep the original key when reusing an existing database.
 
+## Connect an account in your browser
+
+The optional `/connect` page signs you in with OpenID Connect. You can see
+your linked Buy Me a Pie username, replace the connection, or disconnect.
+The page uses a browser session after login. REST clients still obtain and
+refresh their own OAuth access tokens.
+
+1. In Pocket ID, create a **Confidential** OIDC client for the browser.
+   Enable PKCE on its **General** tab. Under **Access**, allow the users
+   or groups who may manage their own Buy Me a Pie connection.
+2. Register the exact callback URL. For a local server with the default port,
+   use `http://127.0.0.1:8000/connect/callback`. For production, use the public
+   HTTPS URL, such as `https://groceries.example.com/connect/callback`.
+   Keep the same issuer as the REST API so both surfaces find the same
+   connection. The browser client only needs the `openid` scope.
+3. Add these values to `.env`. Generate the session secret with
+   `openssl rand -hex 32`.
+
+   ```dotenv
+   CONNECT_OIDC_CLIENT_ID=your-browser-client-id
+   CONNECT_OIDC_CLIENT_SECRET=your-browser-client-secret
+   CONNECT_REDIRECT_URI=http://127.0.0.1:8000/connect/callback
+   CONNECT_SESSION_SECRET=your-generated-session-secret
+   ```
+
+4. Restart the service and open [the local connect page](http://127.0.0.1:8000/connect).
+   Use the same hostname and port in the page URL and the registered callback.
+   If you changed `API_PORT`, update both URLs. Behind a reverse proxy, use the
+   production callback and access the page over HTTPS.
+
+If all four settings are empty, the service runs with just the REST API.
+
 ## Run locally
 
 Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,

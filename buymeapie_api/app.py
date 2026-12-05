@@ -3,29 +3,22 @@ from contextlib import asynccontextmanager
 from pathlib import Path as FilePath
 from typing import Annotated
 
-from cryptography.fernet import InvalidToken
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import BaseModel, Field
 
+from .accounts import AccountInput, AccountLinks, Name
 from .auth import Identity, TokenValidator
+from .connect import ConnectSettings, add_connect_page
 from .storage import AccountStore, Credentials
 from .upstream import ID_PATTERN, BuyMeAPie, Item, ShoppingList, UpstreamError
 
 READ = "lists:read"
 WRITE = "lists:write"
 ResourceId = Annotated[str, Path(pattern=ID_PATTERN)]
-Name = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)
-]
 bearer = HTTPBearer(auto_error=False)
-
-
-class AccountInput(BaseModel):
-    username: Name
-    pin: SecretStr = Field(min_length=1, max_length=128)
 
 
 class AccountStatus(BaseModel):
@@ -67,6 +60,7 @@ def create_app(
             key_path.read_bytes().strip(),
         )
     upstream = upstream or BuyMeAPie()
+    accounts = AccountLinks(store, upstream)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -74,6 +68,8 @@ def create_app(
         yield
 
     app = FastAPI(title="Buy Me a Pie API", version="0.1.0", lifespan=lifespan)
+    if connect := ConnectSettings.from_env():
+        add_connect_page(app, accounts, connect)
 
     # Validation errors must not echo input fields or invalid PINs.
     @app.exception_handler(RequestValidationError)
@@ -113,16 +109,8 @@ def create_app(
     can_read = require(READ)
     can_write = require(WRITE)
 
-    def load_account(identity: Identity) -> Credentials | None:
-        try:
-            return store.get(identity)
-        except InvalidToken:
-            raise HTTPException(
-                500, "Stored credentials cannot be decrypted"
-            ) from None
-
     def linked_account(identity: Identity) -> Credentials:
-        account = load_account(identity)
+        account = accounts.get(identity)
         if account is None:
             raise HTTPException(409, "Connect a Buy Me a Pie account first")
         return account
@@ -133,20 +121,18 @@ def create_app(
 
     @app.get("/account", response_model=AccountStatus)
     def account_status(identity: Identity = Depends(can_read)):
-        return AccountStatus(linked=load_account(identity) is not None)
+        return AccountStatus(linked=accounts.get(identity) is not None)
 
     @app.put("/account", response_model=AccountStatus)
     def link_account(
         payload: AccountInput, identity: Identity = Depends(can_write)
     ):
-        account = Credentials(payload.username, payload.pin.get_secret_value())
-        upstream.lists(account, verify_login=True)
-        store.save(identity, account)
+        accounts.save(identity, payload)
         return AccountStatus(linked=True)
 
     @app.delete("/account", status_code=204)
     def unlink_account(identity: Identity = Depends(can_write)):
-        store.remove(identity)
+        accounts.remove(identity)
         return Response(status_code=204)
 
     @app.get("/lists", response_model=list[ShoppingList])

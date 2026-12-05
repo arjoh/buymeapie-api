@@ -1,0 +1,246 @@
+import re
+from base64 import b64decode, urlsafe_b64encode
+from hashlib import sha256
+from time import time
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import jwt
+import pytest
+from authlib.integrations.starlette_client import OAuth
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+
+from buymeapie_api.app import create_app
+from buymeapie_api.auth import Identity, TokenValidator
+from buymeapie_api.storage import AccountStore, Credentials
+from buymeapie_api.upstream import BuyMeAPie
+
+ISSUER = "https://id.example.test"
+ORIGIN = "https://groceries.example.test"
+CALLBACK = f"{ORIGIN}/connect/callback"
+
+
+@pytest.fixture
+def browser_setup(tmp_path, monkeypatch):
+    for key, value in {
+        "OIDC_ISSUER": ISSUER,
+        "OIDC_AUDIENCE": ORIGIN,
+        "CONNECT_OIDC_CLIENT_ID": "browser",
+        "CONNECT_OIDC_CLIENT_SECRET": "client-secret",
+        "CONNECT_REDIRECT_URI": CALLBACK,
+        "CONNECT_SESSION_SECRET": "a" * 64,
+    }.items():
+        monkeypatch.setenv(key, value)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    metadata = {
+        "issuer": ISSUER,
+        "authorization_endpoint": f"{ISSUER}/sign-in",
+        "token_endpoint": f"{ISSUER}/redeem",
+        "jwks_uri": f"{ISSUER}/keys",
+        "id_token_signing_alg_values_supported": ["RS256"],
+    }
+    grants = {}
+
+    def provider(request):
+        if request.url.path == "/.well-known/openid-configuration":
+            return httpx.Response(200, json=metadata)
+        if request.url.path == "/keys":
+            return httpx.Response(
+                200, json={"keys": [{**jwk, "kid": "id-key"}]}
+            )
+        assert request.url.path == "/redeem"
+        assert request.headers["authorization"].startswith("Basic ")
+        body = parse_qs(request.content.decode())
+        assert body["redirect_uri"] == [CALLBACK]
+        grant, claims = grants.pop(body["code"][0])
+        verifier = body["code_verifier"][0]
+        challenge = urlsafe_b64encode(sha256(verifier.encode()).digest())
+        assert grant["code_challenge"] == challenge.rstrip(b"=").decode()
+        token = jwt.encode(
+            claims, key, algorithm="RS256", headers={"kid": "id-key"}
+        )
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "unused-provider-access-token",
+                "token_type": "Bearer",
+                "id_token": token,
+            },
+        )
+
+    class MockOAuth(OAuth):
+        def register(self, name, **kwargs):
+            kwargs["client_kwargs"]["transport"] = httpx.MockTransport(
+                provider
+            )
+            return super().register(name, **kwargs)
+
+    monkeypatch.setattr("buymeapie_api.connect.OAuth", MockOAuth)
+
+    def begin_login(client):
+        response = client.get("/connect", follow_redirects=False)
+        assert response.status_code == 302
+        cookie = response.headers["set-cookie"].lower()
+        assert all(
+            flag in cookie
+            for flag in ("httponly", "secure", "samesite=lax", "path=/connect")
+        )
+        authorize = urlsplit(response.headers["location"])
+        assert (
+            f"{authorize.scheme}://{authorize.netloc}{authorize.path}"
+            == metadata["authorization_endpoint"]
+        )
+        grant = {k: v[0] for k, v in parse_qs(authorize.query).items()}
+        assert grant["redirect_uri"] == CALLBACK
+        assert grant["scope"] == "openid"
+        assert grant["code_challenge_method"] == "S256"
+        return grant
+
+    def login(client, subject="alice", **overrides):
+        grant = begin_login(client)
+        now = int(time())
+        grants[subject] = (
+            grant,
+            {
+                "iss": ISSUER,
+                "sub": subject,
+                "aud": "browser",
+                "exp": now + 300,
+                "iat": now,
+                "nonce": grant["nonce"],
+                **overrides,
+            },
+        )
+        return client.get(
+            "/connect/callback",
+            params={"code": subject, "state": grant["state"]},
+            follow_redirects=False,
+        )
+
+    def buymeapie(request):
+        if request.url.path == "/bauth":
+            scheme, encoded = request.headers["authorization"].split()
+            assert scheme == "Basic"
+            auth = b64decode(encoded).decode()
+            return httpx.Response(200 if auth.endswith(":0159") else 401)
+        return httpx.Response(200, json=[])
+
+    store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
+    upstream = BuyMeAPie(httpx.MockTransport(buymeapie))
+    validator = TokenValidator(ISSUER, ORIGIN, metadata["jwks_uri"])
+    monkeypatch.setattr(
+        validator.keys,
+        "get_signing_key_from_jwt",
+        lambda token: SimpleNamespace(key=key.public_key()),
+    )
+    access_token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "aud": ORIGIN,
+            "sub": "alice",
+            "exp": int(time()) + 300,
+            "scope": "lists:read",
+        },
+        key,
+        algorithm="RS256",
+        headers={"typ": "at+jwt"},
+    )
+    with TestClient(
+        create_app(validator, store, upstream), base_url=ORIGIN
+    ) as client:
+        yield client, store, begin_login, login, {
+            "Authorization": f"Bearer {access_token}"
+        }
+
+
+def csrf_from(response):
+    assert response.status_code == 200
+    return re.search(r'name="csrf" value="([^"]+)"', response.text)[1]
+
+
+def test_link_lifecycle_and_user_isolation(browser_setup):
+    client, store, _, login, bearer = browser_setup
+    alice = Identity(ISSUER, "alice")
+    bob = Identity(ISSUER, "bob")
+    store.save(bob, Credentials("bob-private", "0159"))
+    assert (
+        client.post(
+            "/connect", data={"username": "alice", "pin": "0159"}
+        ).status_code
+        == 401
+    )
+    assert login(client).status_code == 303
+    page = client.get("/connect")
+    assert "No account connected" in page.text
+    assert "bob-private" not in page.text
+    csrf = csrf_from(page)
+
+    assert (
+        client.post(
+            "/connect",
+            data={"username": "alice", "pin": "0159", "csrf": "wrong"},
+        ).status_code
+        == 403
+    )
+    assert store.get(alice) is None
+    response = client.post(
+        "/connect",
+        data={"username": " Alice <test> ", "pin": "0159", "csrf": csrf},
+    )
+    assert "Alice &lt;test&gt;" in response.text
+    assert "0159" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get("/account").status_code == 401
+    assert client.get("/account", headers=bearer).json() == {"linked": True}
+
+    rejected = client.post(
+        "/connect", data={"username": "wrong", "pin": "secret", "csrf": csrf}
+    )
+    assert rejected.status_code == 422
+    assert "secret" not in rejected.text
+    assert store.get(alice).username == "Alice <test>"
+    assert (
+        client.post(
+            "/connect",
+            data={"username": "new-alice", "pin": "0159", "csrf": csrf},
+        ).status_code
+        == 200
+    )
+    assert store.get(alice).username == "new-alice"
+
+    assert client.post("/connect/unlink").status_code == 403
+    assert (
+        client.post("/connect/unlink", data={"csrf": csrf}).status_code == 200
+    )
+    assert store.get(alice) is None
+    assert store.get(bob).username == "bob-private"
+    assert client.get("/account", headers=bearer).json() == {"linked": False}
+    assert (
+        client.post("/connect/logout", data={"csrf": csrf}).status_code == 200
+    )
+    assert (
+        client.post("/connect/unlink", data={"csrf": csrf}).status_code == 401
+    )
+    assert login(client, "bob").status_code == 303
+    assert "bob-private" in client.get("/connect").text
+
+
+def test_callback_rejects_wrong_state(browser_setup):
+    client, _, begin_login, _, _ = browser_setup
+    begin_login(client)
+    response = client.get("/connect/callback?state=wrong&code=unused")
+    assert response.status_code == 400
+    assert client.post("/connect/unlink").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "claims", [{"nonce": "wrong"}, {"aud": "wrong", "azp": "browser"}]
+)
+def test_callback_rejects_invalid_id_token(browser_setup, claims):
+    client, _, _, login, _ = browser_setup
+    assert login(client, **claims).status_code == 400
+    assert client.post("/connect/unlink").status_code == 401
