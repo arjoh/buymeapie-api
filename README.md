@@ -153,20 +153,22 @@ The upstream API is undocumented and can change.
 
 ## Live smoke test
 
-Create an empty test list in Buy Me a Pie and set `SMOKE_LIST_ID` to its ID
-from `GET /lists`. Load your Pocket ID settings into the shell, for example
-with direnv, then run:
+Load your Pocket ID settings into the shell, for example with direnv, then run:
 
 ```sh
 ./scripts/smoke-test.sh
 ```
 
 Approve the Pocket ID sign-in when prompted and enter the Buy Me a Pie login
-in your terminal. The script starts a local API on port 8001 and verifies
-every endpoint, including adding, changing, and deleting one test item.
-It removes the test link at the end and stops the server. For the test
-process, the script overrides `DATABASE_PATH` with a fresh temporary SQLite
-file. Set `SMOKE_PORT` if 8001 is in use.
+in your terminal. The script starts its own REST API on port 8001 and creates
+a disposable Buy Me a Pie list named `API smoke test`. It uses the returned
+list ID to test every endpoint, including adding, changing, and deleting an
+item. It then removes that list and the test link and stops the server. It
+also attempts to remove the test list if a check fails after creation.
+
+The script overrides `DATABASE_PATH` for the API process with a fresh temporary
+SQLite file. Set `SMOKE_PORT` if 8001 is in use, or `SMOKE_LIST_NAME` to choose
+a different name for the disposable list.
 
 ## Development
 

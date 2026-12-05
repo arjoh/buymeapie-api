@@ -1,22 +1,21 @@
 #!/bin/sh
 set -eu
 
-: "${SMOKE_LIST_ID:?Set SMOKE_LIST_ID to the ID of an existing Buy Me a Pie test list}"
-case "$SMOKE_LIST_ID" in
-    *[!A-Za-z0-9_-]*) printf 'Invalid SMOKE_LIST_ID.\n' >&2; exit 2 ;;
-esac
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 base_url="http://127.0.0.1:${SMOKE_PORT:-8001}"
-items="/lists/$SMOKE_LIST_ID/items"
-item_path=
+list_id=
+account=
 server_pid=
 
+fixture_list() {
+    printf '%s' "$account" | poetry run python scripts/smoke-list.py "$@"
+}
+
 cleanup() {
-    if [ -n "$item_path" ]; then
-        curl -fsS --max-time 10 -o /dev/null -X DELETE \
-            -H "Authorization: Bearer $token" "$base_url$item_path" ||
-            printf 'Could not clean up the test item at %s.\n' "$item_path" >&2
+    if [ -n "$list_id" ]; then
+        fixture_list delete "$list_id" ||
+            printf 'Could not clean up the test list %s.\n' "$list_id" >&2
     fi
     if [ -n "$server_pid" ]; then
         kill "$server_pid" 2>/dev/null || true
@@ -76,13 +75,15 @@ print(json.dumps({"username": sys.argv[1], "pin": getpass.getpass("Buy Me a Pie 
 ' "$username")
 printf '%s' "$account" | request 200 PUT /account \
     -H 'Content-Type: application/json' --data-binary @-
-unset account
 json '.linked == true'
 
+list_id=$(fixture_list create "${SMOKE_LIST_NAME:-API smoke test}")
+printf 'Created test list %s\n' "$list_id"
+items="/lists/$list_id/items"
 request 200 GET /lists
-json --arg id "$SMOKE_LIST_ID" 'any(.[]; (.id | tostring) == $id)'
+json --arg id "$list_id" 'any(.[]; (.id | tostring) == $id)'
 request 200 GET "$items"
-json 'type == "array"'
+json '. == []'
 
 item_name="API smoke test $(date +%s)"
 request 201 POST "$items" -H 'Content-Type: application/json' \
@@ -98,9 +99,15 @@ json --arg id "$item_id" --arg name "$item_name updated" \
     'any(.[]; (.id | tostring) == $id and .name == $name and .amount == "2" and .purchased == true)'
 
 request 204 DELETE "$item_path"
-item_path=
 request 200 GET "$items"
 json --arg id "$item_id" 'all(.[]; (.id | tostring) != $id)'
+
+fixture_list delete "$list_id"
+deleted_list_id=$list_id
+list_id=
+unset account
+request 200 GET /lists
+json --arg id "$deleted_list_id" 'all(.[]; (.id | tostring) != $id)'
 
 request 204 DELETE /account
 request 200 GET /account
