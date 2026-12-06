@@ -20,8 +20,10 @@
     .card { padding: clamp(1rem, 5vw, 1.6rem); border: 1px solid var(--border);
       border-radius: .85rem; background: light-dark(#fff, #202b30); }
     label { display: grid; gap: .3rem; margin-block-end: 1rem; }
-    input, button, .button { font: inherit; border-radius: .45rem; }
-    input { min-width: 0; padding: .55rem .65rem; border: 1px solid var(--border); }
+    input, textarea, button, .button { font: inherit; border-radius: .45rem; }
+    input, textarea { min-width: 0; padding: .55rem .65rem; border: 1px solid var(--border); }
+    textarea { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    .test-token { margin-block-start: 1rem; }
     button, .button { cursor: pointer; display: inline-block; padding: .5rem .85rem;
       color: Canvas; background: var(--accent); border: 1px solid var(--accent);
       text-decoration: none; font-weight: 600; }
@@ -64,6 +66,14 @@
           <button type="submit" class="secondary">Sign out</button>
         </form>
       </div>
+      {% if test_token %}
+        <section class="card test-token">
+          <label>API access token
+            <textarea rows="4" readonly spellcheck="false">{{ test_token }}</textarea>
+          </label>
+          <a href="/docs" target="_blank" rel="noopener noreferrer">Open Swagger UI</a>
+        </section>
+      {% endif %}
     {% else %}
       <a class="button" href="/connect">Sign in</a>
     {% endif %}

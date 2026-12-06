@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from .accounts import AccountInput, AccountLinks
-from .auth import Identity
+from .auth import Identity, TokenValidator
 from .upstream import UpstreamError
 
 CONNECT = "/connect"
@@ -38,6 +38,7 @@ class ConnectSettings:
     client_secret: str = field(repr=False)
     redirect_uri: str
     session_secret: str = field(repr=False)
+    test_token_audience: str | None = None
 
     @classmethod
     def from_env(cls):
@@ -54,7 +55,15 @@ class ConnectSettings:
             name for name, value in zip(names, values) if not value
         ]:
             raise ValueError(f"Missing connect settings: {', '.join(missing)}")
-        settings = cls(os.environ["OIDC_ISSUER"], *values)
+        settings = cls(
+            os.environ["OIDC_ISSUER"],
+            *values,
+            test_token_audience=(
+                os.environ["OIDC_AUDIENCE"]
+                if os.getenv("CONNECT_SHOW_TEST_TOKEN", "").lower() == "true"
+                else None
+            ),
+        )
         uri = urlsplit(settings.redirect_uri)
         if (
             not uri.hostname
@@ -82,7 +91,10 @@ class ConnectSettings:
 
 
 def add_connect_page(
-    app: FastAPI, accounts: AccountLinks, settings: ConnectSettings
+    app: FastAPI,
+    accounts: AccountLinks,
+    settings: ConnectSettings,
+    validator: TokenValidator,
 ):
     router = APIRouter(prefix=CONNECT, include_in_schema=False)
     app.add_middleware(
@@ -109,7 +121,14 @@ def add_connect_page(
         if metadata.get("issuer") != settings.issuer:
             raise OAuthError(description="Unexpected OIDC issuer")
 
-    def page(request: Request, identity=None, *, error=None, status=200):
+    def page(
+        request: Request,
+        identity=None,
+        *,
+        error=None,
+        status=200,
+        test_token=None,
+    ):
         account = accounts.get(identity) if identity else None
         return templates.TemplateResponse(
             request=request,
@@ -119,6 +138,7 @@ def add_connect_page(
                 "username": account.username if account else None,
                 "csrf": request.session.get("csrf"),
                 "error": error,
+                "test_token": test_token,
             },
             status_code=status,
             headers=HEADERS,
@@ -144,8 +164,14 @@ def add_connect_page(
             return await run_in_threadpool(page, request, identity)
         try:
             await check_issuer()
+            options = {}
+            if settings.test_token_audience is not None:
+                options = {
+                    "resource": settings.test_token_audience,
+                    "scope": "openid lists:read lists:write",
+                }
             response = await oidc.authorize_redirect(
-                request, settings.redirect_uri
+                request, settings.redirect_uri, **options
             )
         except OAuthError, httpx.HTTPError, ValueError:
             return page(
@@ -179,6 +205,29 @@ def add_connect_page(
             )
         request.session.clear()
         request.session.update(subject=subject, csrf=token_urlsafe(32))
+        if settings.test_token_audience is not None:
+            identity = Identity(settings.issuer, subject)
+            access_token = token.get("access_token")
+            try:
+                if not access_token:
+                    raise HTTPException(422)
+                for scope in ("lists:read", "lists:write"):
+                    token_identity = await run_in_threadpool(
+                        validator.validate, access_token, scope
+                    )
+                    if token_identity != identity:
+                        raise HTTPException(422)
+            except HTTPException:
+                return await run_in_threadpool(
+                    page,
+                    request,
+                    identity,
+                    status=422,
+                    error="The provider did not return a usable API test token.",
+                )
+            return await run_in_threadpool(
+                page, request, identity, test_token=access_token
+            )
         return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
 
     @router.post("")

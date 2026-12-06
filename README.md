@@ -103,6 +103,17 @@ refresh their own OAuth access tokens.
 
 If all four settings are empty, the service runs with just the REST API.
 
+### Test the REST API in Swagger
+
+Set `CONNECT_SHOW_TEST_TOKEN=true` in the test environment. In Pocket ID,
+grant the browser client **User-delegated access** to the API with both
+`lists:read` and `lists:write`. Restart the service, sign out of `/connect`
+if you already have a browser session, and sign in again.
+
+Copy the access token shown after sign-in, open `/docs`, and paste it into
+**Authorize**. The token is shown only in that sign-in response. To get
+a new token, sign out and sign in again.
+
 ## Run locally
 
 Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,

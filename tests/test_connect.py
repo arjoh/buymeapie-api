@@ -24,7 +24,8 @@ CALLBACK = f"{ORIGIN}/connect/callback"
 
 
 @pytest.fixture
-def browser_setup(tmp_path, monkeypatch):
+def browser_setup(tmp_path, monkeypatch, request):
+    test_token_scope = getattr(request, "param", "")
     for key, value in {
         "OIDC_ISSUER": ISSUER,
         "OIDC_AUDIENCE": ORIGIN,
@@ -32,6 +33,7 @@ def browser_setup(tmp_path, monkeypatch):
         "CONNECT_OIDC_CLIENT_SECRET": "client-secret",
         "CONNECT_REDIRECT_URI": CALLBACK,
         "CONNECT_SESSION_SECRET": "a" * 64,
+        "CONNECT_SHOW_TEST_TOKEN": "true" if test_token_scope else "false",
     }.items():
         monkeypatch.setenv(key, value)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -44,6 +46,20 @@ def browser_setup(tmp_path, monkeypatch):
         "id_token_signing_alg_values_supported": ["RS256"],
     }
     grants = {}
+
+    def api_token(subject, scope):
+        return jwt.encode(
+            {
+                "iss": ISSUER,
+                "aud": ORIGIN,
+                "sub": subject,
+                "exp": int(time()) + 300,
+                "scope": scope,
+            },
+            key,
+            algorithm="RS256",
+            headers={"typ": "at+jwt"},
+        )
 
     def provider(request):
         if request.url.path == "/.well-known/openid-configuration":
@@ -66,7 +82,12 @@ def browser_setup(tmp_path, monkeypatch):
         return httpx.Response(
             200,
             json={
-                "access_token": "unused-provider-access-token",
+                "access_token": (
+                    api_token(claims["sub"], test_token_scope)
+                    if "resource" in grant
+                    else "unused-provider-access-token"
+                ),
+                "refresh_token": "private-refresh-token",
                 "token_type": "Bearer",
                 "id_token": token,
             },
@@ -96,7 +117,12 @@ def browser_setup(tmp_path, monkeypatch):
         )
         grant = {k: v[0] for k, v in parse_qs(authorize.query).items()}
         assert grant["redirect_uri"] == CALLBACK
-        assert grant["scope"] == "openid"
+        if test_token_scope:
+            assert grant["resource"] == ORIGIN
+            assert grant["scope"] == "openid lists:read lists:write"
+        else:
+            assert "resource" not in grant
+            assert grant["scope"] == "openid"
         assert grant["code_challenge_method"] == "S256"
         return grant
 
@@ -137,18 +163,7 @@ def browser_setup(tmp_path, monkeypatch):
         "get_signing_key_from_jwt",
         lambda token: SimpleNamespace(key=key.public_key()),
     )
-    access_token = jwt.encode(
-        {
-            "iss": ISSUER,
-            "aud": ORIGIN,
-            "sub": "alice",
-            "exp": int(time()) + 300,
-            "scope": "lists:read",
-        },
-        key,
-        algorithm="RS256",
-        headers={"typ": "at+jwt"},
-    )
+    access_token = api_token("alice", "lists:read")
     with TestClient(
         create_app(validator, store, upstream), base_url=ORIGIN
     ) as client:
@@ -176,6 +191,7 @@ def test_link_lifecycle_and_user_isolation(browser_setup):
     assert login(client).status_code == 303
     page = client.get("/connect")
     assert "No account connected" in page.text
+    assert "API access token" not in page.text
     assert "bob-private" not in page.text
     csrf = csrf_from(page)
 
@@ -244,3 +260,36 @@ def test_callback_rejects_invalid_id_token(browser_setup, claims):
     client, _, _, login, _ = browser_setup
     assert login(client, **claims).status_code == 400
     assert client.post("/connect/unlink").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "browser_setup", ["lists:read lists:write"], indirect=True
+)
+def test_debug_login_displays_a_usable_access_token_once(browser_setup):
+    client, store, _, login, _ = browser_setup
+    store.save(Identity(ISSUER, "alice"), Credentials("alice", "0159"))
+    response = login(client)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "private-refresh-token" not in response.text
+    token = re.search(r"<textarea[^>]* readonly[^>]*>([^<]+)<", response.text)[
+        1
+    ]
+    assert token.encode() not in b64decode(
+        response.cookies["buymeapie_connect"].split(".")[0]
+    )
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert client.get("/account", headers=bearer).json() == {"linked": True}
+    assert client.delete("/account", headers=bearer).status_code == 204
+    assert token not in client.get("/connect").text
+
+
+@pytest.mark.parametrize("browser_setup", ["lists:read"], indirect=True)
+def test_debug_login_does_not_display_token_without_write_scope(browser_setup):
+    client, _, _, login, _ = browser_setup
+    response = login(client)
+    assert response.status_code == 422
+    assert "usable API test token" in response.text
+    assert "<textarea" not in response.text
+    assert "No account connected" in client.get("/connect").text
