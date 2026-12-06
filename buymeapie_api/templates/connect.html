@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect Buy Me a Pie</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 100%/1.5 system-ui, sans-serif;
+      --border: #78878c;
+      --accent: light-dark(#07585c, #8ee0da);
+      --danger: light-dark(#a42b32, #ffb0ac);
+      background: light-dark(#f5f8f7, #151d21);
+      color: light-dark(#18282c, #eef5f5);
+    }
+    main { max-width: 29rem; margin: clamp(2rem, 9vh, 5rem) auto; padding: 0 1rem; }
+    h1 { margin: 0; font-size: clamp(1.7rem, 7vw, 2.25rem); letter-spacing: -.035em; }
+    .status { overflow-wrap: anywhere; }
+    .card { padding: clamp(1rem, 5vw, 1.6rem); border: 1px solid var(--border);
+      border-radius: .85rem; background: light-dark(#fff, #202b30); }
+    label { display: grid; gap: .3rem; margin-block-end: 1rem; }
+    input, textarea, button, .button { font: inherit; border-radius: .45rem; }
+    input, textarea { min-width: 0; padding: .55rem .65rem; border: 1px solid var(--border); }
+    textarea { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    .test-token { margin-block-start: 1rem; }
+    button, .button { cursor: pointer; display: inline-block; padding: .5rem .85rem;
+      color: Canvas; background: var(--accent); border: 1px solid var(--accent);
+      text-decoration: none; font-weight: 600; }
+    .secondary { background: transparent; color: var(--accent); }
+    button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+    .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-block-start: 1rem; }
+    .replace { margin-block: 1rem; }
+    summary { cursor: pointer; color: var(--accent); }
+    .replace form { margin-block-start: .65rem; }
+    .error { color: var(--danger); overflow-wrap: anywhere; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Connect Buy Me a Pie</h1>
+    {% if signed_in %}
+      <p class="status">
+        {% if username %}Connected as <strong>{{ username }}</strong>.{% else %}No account connected.{% endif %}
+      </p>
+    {% endif %}
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    {% if signed_in %}
+      {% if username %}
+        <form method="post" action="/connect/unlink">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" class="danger">Disconnect account</button>
+        </form>
+        <details class="replace"{% if error %} open{% endif %}>
+          <summary>Replace connection</summary>
+      {% endif %}
+      <form class="card" method="post" action="/connect">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Buy Me a Pie username
+          <input name="username" value="{{ username or '' }}" autocomplete="username" maxlength="250" required>
+        </label>
+        <label>Buy Me a Pie PIN
+          <input type="password" name="pin" autocomplete="current-password" maxlength="128" required>
+        </label>
+        <button type="submit">{{ "Replace connection" if username else "Connect account" }}</button>
+      </form>
+      {% if username %}</details>{% endif %}
+      <div class="actions">
+        <form method="post" action="/connect/logout">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" class="secondary">Sign out</button>
+        </form>
+      </div>
+      {% if test_token %}
+        <form class="card test-token" method="post" action="/docs" target="_blank" rel="noopener">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>API access token
+            <textarea name="access_token" rows="4" readonly spellcheck="false">{{ test_token }}</textarea>
+          </label>
+          <div class="actions">
+            <button type="button" class="secondary" id="copy-test-token">Copy token</button>
+            <button type="submit">Open Swagger UI</button>
+          </div>
+          <output id="copy-status" aria-live="polite"></output>
+        </form>
+        <script nonce="{{ nonce }}">
+          document.getElementById("copy-test-token").addEventListener("click", async () => {
+            const field = document.querySelector("textarea[name=access_token]");
+            const status = document.getElementById("copy-status");
+            try {
+              await navigator.clipboard.writeText(field.value);
+              status.textContent = "Copied.";
+            } catch {
+              field.focus();
+              field.select();
+              status.textContent = "Copy the selected token.";
+            }
+          });
+        </script>
+      {% endif %}
+    {% else %}
+      <a class="button" href="/connect">Sign in</a>
+    {% endif %}
+    {% if not test_token %}
+      <div class="actions">
+        <a class="button secondary" href="/docs" target="_blank" rel="noopener noreferrer">Open Swagger UI</a>
+      </div>
+    {% endif %}
+  </main>
+</body>
+</html>

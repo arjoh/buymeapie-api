@@ -1,15 +1,21 @@
 [project]
 name = "buymeapie-api"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-hosted API for Buy Me a Pie shopping lists"
+license = "MIT"
 readme = "README.md"
 requires-python = ">=3.14,<4"
 dependencies = [
+  "Authlib>=1.9,<2",
   "cryptography>=50,<52",
   "fastapi>=0.141.1,<1",
   "httpx>=0.28.1,<1",
+  "itsdangerous>=2.2,<3",
+  "Jinja2>=3.1,<4",
+  "joserfc>=1.6,<2",
   "pydantic>=2.12,<3",
   "PyJWT>=2.13,<3",
+  "python-multipart>=0.0.22,<1",
   "uvicorn>=0.52.1,<1",
 ]
 
@@ -18,7 +24,6 @@ black = "^26.10.1"
 flake8 = "^7.5.0"
 isort = "^9.0.2"
 pre-commit = "^4.7.0"
-python-dotenv = "^1.2.0"
 pytest = "^9.2.0"
 pytest-mock = "^3.17.0"
 pytest-cov = "^7.1.0"

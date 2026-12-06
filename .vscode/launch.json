@@ -7,6 +7,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/scripts/run-local.py",
       "cwd": "${workspaceFolder}",
+      "envFile": "",
       "console": "integratedTerminal",
       "subProcess": true
     }

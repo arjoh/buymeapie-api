@@ -71,18 +71,69 @@ chmod 0444 .secrets/credential_key
 
 Keep the original key when reusing an existing database.
 
+## Connect an account in your browser
+
+The optional `/connect` page signs you in with OpenID Connect. You can see
+your linked Buy Me a Pie username, replace the connection, or disconnect.
+When the page is enabled, the home URL redirects to it. **Open Swagger UI**
+also opens the API documentation without signing in. The page uses a browser
+session after login. REST clients still obtain and refresh their own OAuth
+access tokens.
+
+1. In Pocket ID, create a **Confidential** OIDC client for the browser.
+   Enable PKCE on its **General** tab. Under **Access**, allow the users
+   or groups who may manage their own Buy Me a Pie connection.
+2. Register the exact callback URL. For a local server with the default port,
+   use `http://127.0.0.1:8000/connect/callback`. For production, use the public
+   HTTPS URL, such as `https://groceries.example.com/connect/callback`.
+   Keep the same issuer as the REST API so both surfaces find the same
+   connection. The browser client only needs the `openid` scope.
+3. Add these values to `.env`. Generate the session secret with
+   `openssl rand -hex 32`.
+
+   ```dotenv
+   CONNECT_OIDC_CLIENT_ID=your-browser-client-id
+   CONNECT_OIDC_CLIENT_SECRET=your-browser-client-secret
+   CONNECT_REDIRECT_URI=http://127.0.0.1:8000/connect/callback
+   CONNECT_SESSION_SECRET=your-generated-session-secret
+   ```
+
+4. Restart the service and open [the local connect page](http://127.0.0.1:8000/connect).
+   Use the same hostname and port in the page URL and the registered callback.
+   If you changed `API_PORT`, update both URLs. Behind a reverse proxy, use the
+   production callback and access the page over HTTPS.
+
+If all four settings are empty, the service runs with just the REST API.
+
+### Test the REST API in Swagger
+
+Set `CONNECT_SHOW_TEST_TOKEN=true` in the test environment. In Pocket ID,
+grant the browser client **User-delegated access** to the API with both
+`lists:read` and `lists:write`. Restart the service, sign out of `/connect`
+if you already have a browser session, and sign in again.
+
+After sign-in, select **Open Swagger UI** to open `/docs` in a new tab with
+the access token already filled in, or use **Copy token** for other clients.
+The token remains available on `/connect` until it expires or you sign out.
+To get a new token, sign out and sign in again.
+
 ## Run locally
 
 Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,
-run the following from the repository root.
+run the following from the repository root. If direnv already exports your
+settings, skip the three lines that load `.env`.
 
 ```sh
 poetry env use 3.14
 poetry sync
-poetry run python scripts/run-local.py
+set -a
+. ./.env
+set +a
+poetry run ./scripts/run-local.py
 ```
 
-Set `API_PORT` in `.env` to choose the local port (default `8000`). For example,
+The launcher and API read their process environment. Set `API_PORT` there
+to choose the local port (default `8000`). For example,
 with `API_PORT=16160`, open [the API docs](http://127.0.0.1:16160/docs) or check
 `curl -fsS http://127.0.0.1:16160/healthz`. The app creates
 `data/accounts.sqlite3` on first startup. The health endpoint works without an
@@ -102,19 +153,20 @@ direnv exec . poetry sync
 
 The example loads `.env` when it exists and uses `layout python3` with the
 existing `.venv`. With the direnv shell hook active, you can then run
-`./scripts/login.sh` directly from the project directory.
+`./scripts/run-local.py` and `./scripts/login.sh` directly from the project directory.
 
 ### Debug in VS Code
 
-Open the repository folder in VS Code with the **Python** and **Python Debugger**
-extensions installed. Run **Python: Select Interpreter** and choose the
+Launch VS Code from the configured shell with `code .`, with the **Python**
+and **Python Debugger** extensions installed. Run **Python: Select Interpreter** and choose the
 environment reported by `poetry env info --executable`. In **Run and Debug**,
 select **Buy Me a Pie API** and press **F5**. The debugger uses the same launcher
-as the terminal, which reads `.env` at startup. Uvicorn uses Watchfiles to reload
+and process environment as the terminal. Uvicorn uses Watchfiles to reload
 the API when Python files in `buymeapie_api/` change. VS Code debugs the worker
 subprocess so breakpoints remain available after reload.
-Restart the debug session to apply changes to `.env`. Stop any CLI or Docker
-instance using the configured port before starting the debugger.
+If the exported settings change, fully quit VS Code and reopen it from the
+updated shell. Stop any CLI or Docker instance using the configured port before
+starting the debugger.
 
 ## Docker Compose
 

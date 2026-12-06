@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from time import time
 
 from cryptography.fernet import Fernet
 
@@ -37,6 +38,40 @@ class AccountStore:
                     PRIMARY KEY (issuer, subject)
                 )
                 """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS browser_test_tokens (
+                    id TEXT PRIMARY KEY,
+                    token BLOB NOT NULL,
+                    expires_at INTEGER NOT NULL
+                )
+                """)
+
+    def save_test_token(
+        self, token_id: str, token: str, expires_at: int
+    ) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "DELETE FROM browser_test_tokens WHERE expires_at <= ?",
+                (int(time()),),
+            )
+            connection.execute(
+                "INSERT INTO browser_test_tokens VALUES (?, ?, ?)",
+                (token_id, self.cipher.encrypt(token.encode()), expires_at),
+            )
+
+    def get_test_token(self, token_id: str) -> str | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT token FROM browser_test_tokens WHERE id = ? AND expires_at > ?",
+                (token_id, int(time())),
+            ).fetchone()
+        return self.cipher.decrypt(row[0]).decode() if row else None
+
+    def remove_test_token(self, token_id: str) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "DELETE FROM browser_test_tokens WHERE id = ?", (token_id,)
+            )
 
     def save(self, identity: Identity, credentials: Credentials) -> None:
         with self.connect() as connection:
