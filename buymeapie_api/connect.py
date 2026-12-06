@@ -6,7 +6,7 @@ from time import time
 from typing import Annotated
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 import jwt
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, FastAPI, Form, HTTPException, Request
@@ -71,20 +71,25 @@ class ConnectSettings:
         if (
             not uri.hostname
             or uri.username is not None
-            or uri.path != "/connect/callback"
             or uri.query
             or uri.fragment
-            or (
-                uri.scheme != "https"
-                and not (
-                    uri.scheme == "http"
-                    and uri.hostname in {"localhost", "127.0.0.1", "::1"}
-                )
-            )
         ):
             raise ValueError(
-                "CONNECT_REDIRECT_URI must end in /connect/callback and use "
-                "HTTPS (HTTP is allowed for localhost)"
+                "CONNECT_REDIRECT_URI must have a hostname and no credentials, "
+                "query string or fragment"
+            )
+        if uri.scheme != "https" and not (
+            uri.scheme == "http"
+            and uri.hostname in {"localhost", "127.0.0.1", "::1"}
+        ):
+            raise ValueError(
+                "CONNECT_REDIRECT_URI must use HTTPS. HTTP is allowed on "
+                "localhost, 127.0.0.1 and [::1]."
+            )
+        callback_suffix = f"{CONNECT}/callback"
+        if not uri.path.endswith(callback_suffix):
+            raise ValueError(
+                f"CONNECT_REDIRECT_URI path must end in {callback_suffix!r}"
             )
         if len(settings.session_secret) < 32:
             raise ValueError(
@@ -103,8 +108,10 @@ def add_connect_page(
     router = APIRouter(prefix=CONNECT, include_in_schema=False)
 
     @app.get("/", include_in_schema=False)
-    def connect_home():
-        return RedirectResponse(CONNECT, headers=HEADERS)
+    def connect_home(request: Request):
+        return RedirectResponse(
+            request.url_for("show_connect").path, headers=HEADERS
+        )
 
     app.add_middleware(
         SessionMiddleware,
@@ -205,7 +212,7 @@ def add_connect_page(
             response = await oidc.authorize_redirect(
                 request, settings.redirect_uri, **options
             )
-        except OAuthError, httpx.HTTPError, ValueError:
+        except OAuthError, httpx2.HTTPError, ValueError:
             return page(
                 request,
                 error="Could not reach the sign-in provider.",
@@ -230,7 +237,7 @@ def add_connect_page(
             subject = claims.get("sub")
             if not isinstance(subject, str) or not subject:
                 raise OAuthError(description="Missing OIDC identity")
-        except OAuthError, JoseError, httpx.HTTPError, ValueError:
+        except OAuthError, JoseError, httpx2.HTTPError, ValueError:
             request.session.clear()
             return page(
                 request, error="Sign-in failed. Please try again.", status=400
@@ -252,7 +259,11 @@ def add_connect_page(
                     status=422,
                     error="The provider did not return a usable API test token.",
                 )
-        return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
+        return RedirectResponse(
+            request.url_for("show_connect").path,
+            status_code=303,
+            headers=HEADERS,
+        )
 
     @router.post("")
     def save_link(
@@ -275,12 +286,20 @@ def add_connect_page(
             return page(
                 request, identity, error=exc.detail, status=exc.status_code
             )
-        return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
+        return RedirectResponse(
+            request.url_for("show_connect").path,
+            status_code=303,
+            headers=HEADERS,
+        )
 
     @router.post("/unlink")
     def unlink(request: Request, csrf: Annotated[str, Form()] = ""):
         accounts.remove(form_identity(request, csrf))
-        return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
+        return RedirectResponse(
+            request.url_for("show_connect").path,
+            status_code=303,
+            headers=HEADERS,
+        )
 
     @router.post("/logout")
     def sign_out(request: Request, csrf: Annotated[str, Form()] = ""):
@@ -292,7 +311,7 @@ def add_connect_page(
 
     if settings.test_token_audience is not None:
 
-        @app.post("/docs", include_in_schema=False)
+        @app.post(app.docs_url, include_in_schema=False)
         def preauthorized_docs(
             request: Request,
             csrf: Annotated[str, Form()] = "",
@@ -305,7 +324,7 @@ def add_connect_page(
                 request=request,
                 name="swagger.html",
                 context={
-                    "openapi_url": app.openapi_url,
+                    "openapi_url": request.url_for("openapi").path,
                     "bearer_scheme": bearer_scheme,
                     "access_token": access_token,
                     "nonce": nonce,

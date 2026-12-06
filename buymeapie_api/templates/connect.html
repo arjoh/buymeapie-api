@@ -48,14 +48,14 @@
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     {% if signed_in %}
       {% if username %}
-        <form method="post" action="/connect/unlink">
+        <form method="post" action="{{ url_for('unlink').path }}">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button type="submit" class="danger">Disconnect account</button>
         </form>
         <details class="replace"{% if error %} open{% endif %}>
           <summary>Replace connection</summary>
       {% endif %}
-      <form class="card" method="post" action="/connect">
+      <form class="card" method="post" action="{{ url_for('save_link').path }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>Buy Me a Pie username
           <input name="username" value="{{ username or '' }}" autocomplete="username" maxlength="250" required>
@@ -67,13 +67,13 @@
       </form>
       {% if username %}</details>{% endif %}
       <div class="actions">
-        <form method="post" action="/connect/logout">
+        <form method="post" action="{{ url_for('sign_out').path }}">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button type="submit" class="secondary">Sign out</button>
         </form>
       </div>
       {% if test_token %}
-        <form class="card test-token" method="post" action="/docs" target="_blank" rel="noopener">
+        <form class="card test-token" method="post" action="{{ url_for('preauthorized_docs').path }}" target="_blank" rel="noopener">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label>API access token
             <textarea name="access_token" rows="4" readonly spellcheck="false">{{ test_token }}</textarea>
@@ -100,11 +100,11 @@
         </script>
       {% endif %}
     {% else %}
-      <a class="button" href="/connect">Sign in</a>
+      <a class="button" href="{{ url_for('show_connect').path }}">Sign in</a>
     {% endif %}
     {% if not test_token %}
       <div class="actions">
-        <a class="button secondary" href="/docs" target="_blank" rel="noopener noreferrer">Open Swagger UI</a>
+        <a class="button secondary" href="{{ url_for('swagger_ui_html').path }}" target="_blank" rel="noopener noreferrer">Open Swagger UI</a>
       </div>
     {% endif %}
   </main>

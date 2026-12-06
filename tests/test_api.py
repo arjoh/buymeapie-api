@@ -3,7 +3,7 @@ import json
 from time import time
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from cryptography.fernet import Fernet
@@ -39,10 +39,10 @@ def api(tmp_path, mocker):
         path = request.url.path
         calls.append((username, request.method, path))
         if path == "/bauth":
-            return httpx.Response(200 if pin == "0159" else 401)
+            return httpx2.Response(200 if pin == "0159" else 401)
         if path == "/lists":
             if pin != "0159":
-                return httpx.Response(401)
+                return httpx2.Response(401)
             if request.method == "POST":
                 body = json.loads(request.content)
                 assert body == {
@@ -50,19 +50,19 @@ def api(tmp_path, mocker):
                     "items_purchased": 0,
                     "items_not_purchased": 0,
                 }
-                return httpx.Response(201, json={"id": "new-list", **body})
-            return httpx.Response(200, json=[{"id": 1, "name": username}])
+                return httpx2.Response(201, json={"id": "new-list", **body})
+            return httpx2.Response(200, json=[{"id": 1, "name": username}])
         if path == "/lists/2" or path.startswith("/lists/2/"):
-            return httpx.Response(403)
+            return httpx2.Response(403)
         if request.method == "GET":
-            return httpx.Response(
+            return httpx2.Response(
                 200, json=[{"id": 42, "title": "Bananas"}, {"deleted": True}]
             )
         if request.method == "POST":
-            return httpx.Response(
+            return httpx2.Response(
                 201, json={"id": 42, **json.loads(request.content)}
             )
-        return httpx.Response(204)
+        return httpx2.Response(204)
 
     def headers(subject="alice", token_type="at+jwt", **overrides):
         claims = {
@@ -82,7 +82,9 @@ def api(tmp_path, mocker):
         return {"Authorization": f"Bearer {token}"}
 
     with TestClient(
-        create_app(validator, store, BuyMeAPie(httpx.MockTransport(buymeapie)))
+        create_app(
+            validator, store, BuyMeAPie(httpx2.MockTransport(buymeapie))
+        )
     ) as client:
         yield client, headers, calls, store.path
 

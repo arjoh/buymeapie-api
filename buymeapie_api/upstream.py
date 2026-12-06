@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from .storage import Credentials
@@ -33,14 +33,14 @@ class UpstreamError(Exception):
 
 
 class BuyMeAPie:
-    def __init__(self, transport: httpx.BaseTransport | None = None):
+    def __init__(self, transport: httpx2.BaseTransport | None = None):
         self.transport = transport
 
     @contextmanager
     def session(
         self, credentials: Credentials, *, verify_login: bool = True
-    ) -> Iterator[httpx.Client]:
-        with httpx.Client(
+    ) -> Iterator[httpx2.Client]:
+        with httpx2.Client(
             base_url=BASE_URL,
             auth=(credentials.username, credentials.pin),
             headers={"Accept": "application/json", "Origin": BASE_URL},
@@ -52,13 +52,13 @@ class BuyMeAPie:
             yield client
 
     @staticmethod
-    def request(client: httpx.Client, method: str, path: str, **kwargs):
+    def request(client: httpx2.Client, method: str, path: str, **kwargs):
         try:
             response = client.request(method, path, **kwargs)
             response.raise_for_status()
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             raise UpstreamError(504, "Buy Me a Pie timed out") from None
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             status = exc.response.status_code
             if status in {401, 403} and path in {"/bauth", "/lists"}:
                 raise UpstreamError(
@@ -69,12 +69,12 @@ class BuyMeAPie:
                     404, "Buy Me a Pie resource not found"
                 ) from None
             raise UpstreamError(502, "Buy Me a Pie request failed") from None
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             raise UpstreamError(502, "Buy Me a Pie is unavailable") from None
         return response
 
     @staticmethod
-    def parse(response: httpx.Response, schema):
+    def parse(response: httpx2.Response, schema):
         try:
             return TypeAdapter(schema).validate_json(response.content)
         except ValidationError:
