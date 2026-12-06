@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from buymeapie_api.app import create_app
 from buymeapie_api.auth import Identity, TokenValidator
+from buymeapie_api.connect import ConnectSettings
 from buymeapie_api.storage import AccountStore, Credentials
 from buymeapie_api.upstream import BuyMeAPie
 
@@ -35,6 +36,7 @@ def browser_setup(tmp_path, monkeypatch, request, root_path):
     for key, value in {
         "OIDC_ISSUER": ISSUER,
         "OIDC_AUDIENCE": ORIGIN,
+        "UVICORN_ROOT_PATH": root_path,
         "CONNECT_OIDC_CLIENT_ID": "browser",
         "CONNECT_OIDC_CLIENT_SECRET": "client-secret",
         "CONNECT_REDIRECT_URI": callback,
@@ -183,6 +185,34 @@ def browser_setup(tmp_path, monkeypatch, request, root_path):
 def csrf_from(response):
     assert response.status_code == 200
     return re.search(r'name="csrf" value="([^"]+)"', response.text)[1]
+
+
+@pytest.mark.parametrize("root_path", ["/groceries"])
+@pytest.mark.parametrize(
+    "path", ["/connect/callback", "/other/connect/callback"]
+)
+def test_callback_path_must_match_root_path(browser_setup, monkeypatch, path):
+    monkeypatch.setenv("CONNECT_REDIRECT_URI", f"{ORIGIN}{path}")
+
+    with pytest.raises(
+        ValueError,
+        match="path must be exactly '/groceries/connect/callback'",
+    ):
+        ConnectSettings.from_env()
+
+
+def test_nonlocal_http_callback_reports_scheme_error(
+    browser_setup, monkeypatch
+):
+    monkeypatch.setenv(
+        "CONNECT_REDIRECT_URI",
+        "http://groceries.example.test/connect/callback",
+    )
+
+    with pytest.raises(
+        ValueError, match="CONNECT_REDIRECT_URI must use HTTPS"
+    ):
+        ConnectSettings.from_env()
 
 
 @pytest.mark.parametrize("root_path", ["", "/groceries"])

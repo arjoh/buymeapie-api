@@ -67,24 +67,36 @@ class ConnectSettings:
                 else None
             ),
         )
-        uri = urlsplit(settings.redirect_uri)
+        try:
+            uri = urlsplit(settings.redirect_uri)
+        except ValueError as exc:
+            raise ValueError(
+                "CONNECT_REDIRECT_URI must be a valid URL"
+            ) from exc
         if (
             not uri.hostname
             or uri.username is not None
-            or not uri.path.endswith(f"{CONNECT}/callback")
             or uri.query
             or uri.fragment
-            or (
-                uri.scheme != "https"
-                and not (
-                    uri.scheme == "http"
-                    and uri.hostname in {"localhost", "127.0.0.1", "::1"}
-                )
-            )
         ):
             raise ValueError(
-                "CONNECT_REDIRECT_URI must end in /connect/callback and use "
-                "HTTPS (HTTP is allowed for localhost)"
+                "CONNECT_REDIRECT_URI must have a hostname and no credentials, "
+                "query string or fragment"
+            )
+        if uri.scheme != "https" and not (
+            uri.scheme == "http"
+            and uri.hostname in {"localhost", "127.0.0.1", "::1"}
+        ):
+            raise ValueError(
+                "CONNECT_REDIRECT_URI must use HTTPS. HTTP is allowed on "
+                "localhost, 127.0.0.1 and [::1]."
+            )
+        root_path = os.environ.get("UVICORN_ROOT_PATH", "")
+        callback_path = f"{root_path}{CONNECT}/callback"
+        if uri.path != callback_path:
+            raise ValueError(
+                f"CONNECT_REDIRECT_URI path must be exactly {callback_path!r} "
+                f"with UVICORN_ROOT_PATH={root_path!r}"
             )
         if len(settings.session_secret) < 32:
             raise ValueError(

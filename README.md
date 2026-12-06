@@ -86,6 +86,8 @@ access tokens.
 2. Register the exact callback URL. For a local server with the default port,
    use `http://127.0.0.1:8000/connect/callback`. For production, use the public
    HTTPS URL, such as `https://groceries.example.com/connect/callback`.
+   If serving under a prefix, include it in the URL as shown in
+   [Serve under a path prefix](#serve-under-a-path-prefix).
    Keep the same issuer as the REST API so both surfaces find the same
    connection. The browser client only needs the `openid` scope.
 3. Add these values to `.env`. Generate the session secret with
@@ -189,10 +191,20 @@ account links.
 
 ### Serve under a path prefix
 
-For a URL such as `https://example.com/groceries/`, set
-`UVICORN_ROOT_PATH=/groceries` in the Compose `.env` and recreate the
-container with `docker compose up -d`. Use a leading slash and omit the
-trailing slash. Leave the setting empty when serving from the host root.
+For a URL such as `https://example.com/groceries/`, set the public prefix
+in `.env`. Use a leading slash and omit the trailing slash. Leave
+`UVICORN_ROOT_PATH` empty when serving from the host root.
+
+```dotenv
+UVICORN_ROOT_PATH=/groceries
+# Set this only if you enable browser sign-in.
+CONNECT_REDIRECT_URI=https://example.com/groceries/connect/callback
+```
+
+For browser sign-in, register that exact callback URL in Pocket ID. The
+callback path must be `UVICORN_ROOT_PATH` followed by `/connect/callback`.
+The URL uses the public HTTPS address even if the proxy talks to the
+container over HTTP. Apply changes with `docker compose up -d`.
 
 On the existing HTTPS Proxy Host in Nginx Proxy Manager, add this in
 **Advanced**. This example assumes NPM and the API share a Docker network
@@ -214,10 +226,6 @@ The trailing slash on `proxy_pass` strips `/groceries` on the way to
 Uvicorn. Requests to `/groceries/healthz` and `/groceries/docs` should
 then reach the API. REST clients use `https://example.com/groceries` as
 their base URL. Keep `OIDC_AUDIENCE` set to the API's registered resource.
-
-If you enable browser sign-in, register
-`https://example.com/groceries/connect/callback` with the OIDC provider and
-set `CONNECT_REDIRECT_URI` to that exact URL.
 
 ## API
 
