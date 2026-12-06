@@ -192,6 +192,7 @@ def test_link_lifecycle_and_user_isolation(browser_setup):
     page = client.get("/connect")
     assert "No account connected" in page.text
     assert "API access token" not in page.text
+    assert client.post("/docs").status_code == 405
     assert "bob-private" not in page.text
     csrf = csrf_from(page)
 
@@ -269,6 +270,7 @@ def test_callback_rejects_invalid_id_token(browser_setup, claims):
 )
 def test_debug_login_displays_a_usable_access_token_once(browser_setup):
     client, store, _, login, _ = browser_setup
+    assert client.post("/docs").status_code == 401
     store.save(Identity(ISSUER, "alice"), Credentials("alice", "0159"))
     response = login(client)
     assert response.status_code == 200
@@ -281,10 +283,43 @@ def test_debug_login_displays_a_usable_access_token_once(browser_setup):
     assert token.encode() not in b64decode(
         response.cookies["buymeapie_connect"].split(".")[0]
     )
+    assert (
+        '<form class="card test-token" method="post" action="/docs"'
+        in response.text
+    )
+    assert token not in client.get("/docs").text
+
+    fields = {"access_token": token, "csrf": csrf_from(response)}
+    assert client.post("/docs", data={**fields, "csrf": ""}).status_code == 403
+    docs = client.post("/docs", data=fields)
+    assert docs.status_code == 200
+    assert docs.url.path == "/docs"
+    assert docs.url.query == b""
+    assert docs.headers["cache-control"] == "no-store"
+    assert "persistAuthorization: false" in docs.text
+    assert f'"HTTPBearer", "{token}"' in docs.text
+    assert (
+        "HTTPBearer"
+        in client.get("/openapi.json").json()["components"]["securitySchemes"]
+    )
+
     bearer = {"Authorization": f"Bearer {token}"}
     assert client.get("/account", headers=bearer).json() == {"linked": True}
     assert client.delete("/account", headers=bearer).status_code == 204
     assert token not in client.get("/connect").text
+    assert (
+        client.post(
+            "/connect/logout", data={"csrf": fields["csrf"]}
+        ).status_code
+        == 200
+    )
+    another_session = login(client, "bob")
+    assert (
+        client.post(
+            "/docs", data={**fields, "csrf": csrf_from(another_session)}
+        ).status_code
+        == 403
+    )
 
 
 @pytest.mark.parametrize("browser_setup", ["lists:read"], indirect=True)

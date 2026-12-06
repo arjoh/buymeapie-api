@@ -69,7 +69,7 @@ def create_app(
 
     app = FastAPI(title="Buy Me a Pie API", version="0.1.0", lifespan=lifespan)
     if connect := ConnectSettings.from_env():
-        add_connect_page(app, accounts, connect, validator)
+        add_connect_page(app, accounts, connect, validator, bearer.scheme_name)
 
     # Validation errors must not echo input fields or invalid PINs.
     @app.exception_handler(RequestValidationError)

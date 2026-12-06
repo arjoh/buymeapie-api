@@ -110,9 +110,10 @@ grant the browser client **User-delegated access** to the API with both
 `lists:read` and `lists:write`. Restart the service, sign out of `/connect`
 if you already have a browser session, and sign in again.
 
-Copy the access token shown after sign-in, open `/docs`, and paste it into
-**Authorize**. The token is shown only in that sign-in response. To get
-a new token, sign out and sign in again.
+After sign-in, select **Open Swagger UI** to open `/docs` in a new tab with
+the access token already filled in. You can also copy the token for other
+clients. The token is shown only in that sign-in response. To get a new
+token, sign out and sign in again.
 
 ## Run locally
 

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buy Me a Pie API – Swagger UI</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script nonce="{{ nonce }}">
+    const ui = SwaggerUIBundle({
+      url: {{ openapi_url | tojson }},
+      dom_id: "#swagger-ui",
+      deepLinking: true,
+      persistAuthorization: false,
+      validatorUrl: null,
+      onComplete: () => ui.preauthorizeApiKey(
+        {{ bearer_scheme | tojson }}, {{ access_token | tojson }}
+      ),
+    });
+  </script>
+</body>
+</html>

@@ -95,6 +95,7 @@ def add_connect_page(
     accounts: AccountLinks,
     settings: ConnectSettings,
     validator: TokenValidator,
+    bearer_scheme: str,
 ):
     router = APIRouter(prefix=CONNECT, include_in_schema=False)
     app.add_middleware(
@@ -157,6 +158,17 @@ def add_connect_page(
             raise HTTPException(403, "Invalid form token", headers=HEADERS)
         return identity
 
+    def validate_test_token(token: str | None, identity: Identity):
+        if not token:
+            raise HTTPException(422, "Missing API test token", headers=HEADERS)
+        for scope in ("lists:read", "lists:write"):
+            if validator.validate(token, scope) != identity:
+                raise HTTPException(
+                    403,
+                    "API test token belongs to another account",
+                    headers=HEADERS,
+                )
+
     @router.get("")
     async def show_connect(request: Request):
         identity = identity_from_session(request)
@@ -209,14 +221,9 @@ def add_connect_page(
             identity = Identity(settings.issuer, subject)
             access_token = token.get("access_token")
             try:
-                if not access_token:
-                    raise HTTPException(422)
-                for scope in ("lists:read", "lists:write"):
-                    token_identity = await run_in_threadpool(
-                        validator.validate, access_token, scope
-                    )
-                    if token_identity != identity:
-                        raise HTTPException(422)
+                await run_in_threadpool(
+                    validate_test_token, access_token, identity
+                )
             except HTTPException:
                 return await run_in_threadpool(
                     page,
@@ -263,5 +270,36 @@ def add_connect_page(
         form_identity(request, csrf)
         request.session.clear()
         return page(request)
+
+    if settings.test_token_audience is not None:
+
+        @app.post("/docs", include_in_schema=False)
+        def preauthorized_docs(
+            request: Request,
+            csrf: Annotated[str, Form()] = "",
+            access_token: Annotated[str, Form()] = "",
+        ):
+            identity = form_identity(request, csrf)
+            validate_test_token(access_token, identity)
+            nonce = token_urlsafe(24)
+            return templates.TemplateResponse(
+                request=request,
+                name="swagger.html",
+                context={
+                    "openapi_url": app.openapi_url,
+                    "bearer_scheme": bearer_scheme,
+                    "access_token": access_token,
+                    "nonce": nonce,
+                },
+                headers={
+                    **HEADERS,
+                    "Content-Security-Policy": (
+                        f"default-src 'none'; script-src 'nonce-{nonce}' https://cdn.jsdelivr.net; "
+                        "style-src https://cdn.jsdelivr.net 'unsafe-inline'; "
+                        "img-src data:; connect-src 'self'; "
+                        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+                    ),
+                },
+            )
 
     app.include_router(router)

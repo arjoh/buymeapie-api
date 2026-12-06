@@ -67,12 +67,13 @@
         </form>
       </div>
       {% if test_token %}
-        <section class="card test-token">
+        <form class="card test-token" method="post" action="/docs" target="_blank" rel="noopener">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
           <label>API access token
-            <textarea rows="4" readonly spellcheck="false">{{ test_token }}</textarea>
+            <textarea name="access_token" rows="4" readonly spellcheck="false">{{ test_token }}</textarea>
           </label>
-          <a href="/docs" target="_blank" rel="noopener noreferrer">Open Swagger UI</a>
-        </section>
+          <button type="submit">Open Swagger UI</button>
+        </form>
       {% endif %}
     {% else %}
       <a class="button" href="/connect">Sign in</a>
