@@ -75,8 +75,10 @@ Keep the original key when reusing an existing database.
 
 The optional `/connect` page signs you in with OpenID Connect. You can see
 your linked Buy Me a Pie username, replace the connection, or disconnect.
-The page uses a browser session after login. REST clients still obtain and
-refresh their own OAuth access tokens.
+When the page is enabled, the home URL redirects to it. **Open Swagger UI**
+also opens the API documentation without signing in. The page uses a browser
+session after login. REST clients still obtain and refresh their own OAuth
+access tokens.
 
 1. In Pocket ID, create a **Confidential** OIDC client for the browser.
    Enable PKCE on its **General** tab. Under **Access**, allow the users

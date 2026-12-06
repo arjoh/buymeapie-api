@@ -180,6 +180,9 @@ def csrf_from(response):
 
 def test_link_lifecycle_and_user_isolation(browser_setup):
     client, store, _, login, bearer = browser_setup
+    home = client.get("/", follow_redirects=False)
+    assert home.status_code == 307
+    assert home.headers["location"] == "/connect"
     alice = Identity(ISSUER, "alice")
     bob = Identity(ISSUER, "bob")
     store.save(bob, Credentials("bob-private", "0159"))
@@ -193,6 +196,7 @@ def test_link_lifecycle_and_user_isolation(browser_setup):
     page = client.get("/connect")
     assert "No account connected" in page.text
     assert "API access token" not in page.text
+    assert 'href="/docs"' in page.text and "Open Swagger UI" in page.text
     assert client.post("/docs").status_code == 405
     assert "bob-private" not in page.text
     csrf = csrf_from(page)
@@ -347,7 +351,7 @@ def test_expired_test_token_is_hidden(browser_setup, monkeypatch):
     page = client.get("/connect")
     assert "No account connected" in page.text
     assert "Copy token" not in page.text
-    assert "Open Swagger UI" not in page.text
+    assert 'href="/docs"' in page.text and "Open Swagger UI" in page.text
 
 
 @pytest.mark.parametrize("browser_setup", ["lists:read"], indirect=True)

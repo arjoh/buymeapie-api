@@ -101,6 +101,11 @@ def add_connect_page(
     bearer_scheme: str,
 ):
     router = APIRouter(prefix=CONNECT, include_in_schema=False)
+
+    @app.get("/", include_in_schema=False)
+    def connect_home():
+        return RedirectResponse(CONNECT, headers=HEADERS)
+
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.session_secret,

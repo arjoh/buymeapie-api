@@ -27,7 +27,7 @@
     button, .button { cursor: pointer; display: inline-block; padding: .5rem .85rem;
       color: Canvas; background: var(--accent); border: 1px solid var(--accent);
       text-decoration: none; font-weight: 600; }
-    button.secondary { background: transparent; color: var(--accent); }
+    .secondary { background: transparent; color: var(--accent); }
     button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
     .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-block-start: 1rem; }
     .replace { margin-block: 1rem; }
@@ -101,6 +101,11 @@
       {% endif %}
     {% else %}
       <a class="button" href="/connect">Sign in</a>
+    {% endif %}
+    {% if not test_token %}
+      <div class="actions">
+        <a class="button secondary" href="/docs" target="_blank" rel="noopener noreferrer">Open Swagger UI</a>
+      </div>
     {% endif %}
   </main>
 </body>
