@@ -67,7 +67,7 @@ def create_app(
         store.initialize()
         yield
 
-    app = FastAPI(title="Buy Me a Pie API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Buy Me a Pie API", version="0.2.0", lifespan=lifespan)
     if connect := ConnectSettings.from_env():
         add_connect_page(app, accounts, connect, validator, bearer.scheme_name)
 
