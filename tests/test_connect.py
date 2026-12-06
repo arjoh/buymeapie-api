@@ -36,7 +36,6 @@ def browser_setup(tmp_path, monkeypatch, request, root_path):
     for key, value in {
         "OIDC_ISSUER": ISSUER,
         "OIDC_AUDIENCE": ORIGIN,
-        "UVICORN_ROOT_PATH": root_path,
         "CONNECT_OIDC_CLIENT_ID": "browser",
         "CONNECT_OIDC_CLIENT_SECRET": "client-secret",
         "CONNECT_REDIRECT_URI": callback,
@@ -187,16 +186,14 @@ def csrf_from(response):
     return re.search(r'name="csrf" value="([^"]+)"', response.text)[1]
 
 
-@pytest.mark.parametrize("root_path", ["/groceries"])
-@pytest.mark.parametrize(
-    "path", ["/connect/callback", "/other/connect/callback"]
-)
-def test_callback_path_must_match_root_path(browser_setup, monkeypatch, path):
-    monkeypatch.setenv("CONNECT_REDIRECT_URI", f"{ORIGIN}{path}")
+def test_invalid_callback_path_reports_path_error(browser_setup, monkeypatch):
+    monkeypatch.setenv(
+        "CONNECT_REDIRECT_URI", f"{ORIGIN}/groceries/connect/callback/"
+    )
 
     with pytest.raises(
         ValueError,
-        match="path must be exactly '/groceries/connect/callback'",
+        match="CONNECT_REDIRECT_URI path must end in '/connect/callback'",
     ):
         ConnectSettings.from_env()
 

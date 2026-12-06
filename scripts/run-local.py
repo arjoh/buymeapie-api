@@ -10,7 +10,6 @@ if __name__ == "__main__":
         factory=True,
         host="127.0.0.1",
         port=int(os.environ.get("API_PORT") or "8000"),
-        root_path=os.environ.get("UVICORN_ROOT_PATH", ""),
         reload=True,
         reload_dirs=["buymeapie_api"],
     )
