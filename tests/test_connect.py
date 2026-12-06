@@ -1,6 +1,7 @@
 import re
 from base64 import b64decode, urlsafe_b64encode
 from hashlib import sha256
+from json import loads
 from time import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -268,11 +269,12 @@ def test_callback_rejects_invalid_id_token(browser_setup, claims):
 @pytest.mark.parametrize(
     "browser_setup", ["lists:read lists:write"], indirect=True
 )
-def test_debug_login_displays_a_usable_access_token_once(browser_setup):
+def test_debug_login_keeps_a_usable_access_token_after_linking(browser_setup):
     client, store, _, login, _ = browser_setup
     assert client.post("/docs").status_code == 401
-    store.save(Identity(ISSUER, "alice"), Credentials("alice", "0159"))
-    response = login(client)
+    callback = login(client)
+    assert callback.status_code == 303
+    response = client.get("/connect")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["referrer-policy"] == "no-referrer"
@@ -280,9 +282,10 @@ def test_debug_login_displays_a_usable_access_token_once(browser_setup):
     token = re.search(r"<textarea[^>]* readonly[^>]*>([^<]+)<", response.text)[
         1
     ]
-    assert token.encode() not in b64decode(
-        response.cookies["buymeapie_connect"].split(".")[0]
-    )
+    cookie = b64decode(callback.cookies["buymeapie_connect"].split(".")[0])
+    assert token.encode() not in cookie
+    token_id = loads(cookie)["test_token_id"]
+    assert token.encode() not in store.path.read_bytes()
     assert (
         '<form class="card test-token" method="post" action="/docs"'
         in response.text
@@ -290,6 +293,14 @@ def test_debug_login_displays_a_usable_access_token_once(browser_setup):
     assert token not in client.get("/docs").text
 
     fields = {"access_token": token, "csrf": csrf_from(response)}
+    assert "Copy token" in response.text
+    linked = client.post(
+        "/connect",
+        data={"csrf": fields["csrf"], "username": "alice", "pin": "0159"},
+    )
+    assert linked.url.path == "/connect"
+    assert token in linked.text
+    assert "Open Swagger UI" in linked.text
     assert client.post("/docs", data={**fields, "csrf": ""}).status_code == 403
     docs = client.post("/docs", data=fields)
     assert docs.status_code == 200
@@ -306,20 +317,37 @@ def test_debug_login_displays_a_usable_access_token_once(browser_setup):
     bearer = {"Authorization": f"Bearer {token}"}
     assert client.get("/account", headers=bearer).json() == {"linked": True}
     assert client.delete("/account", headers=bearer).status_code == 204
-    assert token not in client.get("/connect").text
+    assert token in client.get("/connect").text
     assert (
         client.post(
             "/connect/logout", data={"csrf": fields["csrf"]}
         ).status_code
         == 200
     )
-    another_session = login(client, "bob")
+    assert store.get_test_token(token_id) is None
+    assert login(client, "bob").status_code == 303
+    another_session = client.get("/connect")
+    assert token not in another_session.text
     assert (
         client.post(
             "/docs", data={**fields, "csrf": csrf_from(another_session)}
         ).status_code
         == 403
     )
+
+
+@pytest.mark.parametrize(
+    "browser_setup", ["lists:read lists:write"], indirect=True
+)
+def test_expired_test_token_is_hidden(browser_setup, monkeypatch):
+    client, _, _, login, _ = browser_setup
+    assert login(client).status_code == 303
+    assert "Copy token" in client.get("/connect").text
+    monkeypatch.setattr("buymeapie_api.storage.time", lambda: time() + 301)
+    page = client.get("/connect")
+    assert "No account connected" in page.text
+    assert "Copy token" not in page.text
+    assert "Open Swagger UI" not in page.text
 
 
 @pytest.mark.parametrize("browser_setup", ["lists:read"], indirect=True)

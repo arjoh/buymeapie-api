@@ -111,9 +111,9 @@ grant the browser client **User-delegated access** to the API with both
 if you already have a browser session, and sign in again.
 
 After sign-in, select **Open Swagger UI** to open `/docs` in a new tab with
-the access token already filled in. You can also copy the token for other
-clients. The token is shown only in that sign-in response. To get a new
-token, sign out and sign in again.
+the access token already filled in, or use **Copy token** for other clients.
+The token remains available on `/connect` until it expires or you sign out.
+To get a new token, sign out and sign in again.
 
 ## Run locally
 

@@ -2,10 +2,12 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
+from time import time
 from typing import Annotated
 from urllib.parse import urlsplit
 
 import httpx
+import jwt
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, FastAPI, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -20,6 +22,7 @@ from .auth import Identity, TokenValidator
 from .upstream import UpstreamError
 
 CONNECT = "/connect"
+SESSION_MAX_AGE = 3600
 HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
@@ -102,7 +105,7 @@ def add_connect_page(
         SessionMiddleware,
         secret_key=settings.session_secret,
         session_cookie="buymeapie_connect",
-        max_age=3600,
+        max_age=SESSION_MAX_AGE,
         path="/",
         https_only=settings.redirect_uri.startswith("https:"),
     )
@@ -122,15 +125,18 @@ def add_connect_page(
         if metadata.get("issuer") != settings.issuer:
             raise OAuthError(description="Unexpected OIDC issuer")
 
-    def page(
-        request: Request,
-        identity=None,
-        *,
-        error=None,
-        status=200,
-        test_token=None,
-    ):
+    def page(request: Request, identity=None, *, error=None, status=200):
         account = accounts.get(identity) if identity else None
+        token_id = request.session.get("test_token_id")
+        test_token = None
+        if identity and settings.test_token_audience is not None and token_id:
+            test_token = accounts.store.get_test_token(token_id)
+        nonce = token_urlsafe(24) if test_token else None
+        headers = HEADERS.copy()
+        if nonce:
+            headers[
+                "Content-Security-Policy"
+            ] += f"; script-src 'nonce-{nonce}'"
         return templates.TemplateResponse(
             request=request,
             name="connect.html",
@@ -140,9 +146,10 @@ def add_connect_page(
                 "csrf": request.session.get("csrf"),
                 "error": error,
                 "test_token": test_token,
+                "nonce": nonce,
             },
             status_code=status,
-            headers=HEADERS,
+            headers=headers,
         )
 
     def identity_from_session(request: Request) -> Identity | None:
@@ -168,6 +175,14 @@ def add_connect_page(
                     "API test token belongs to another account",
                     headers=HEADERS,
                 )
+
+    def store_test_token(request: Request, token: str, identity: Identity):
+        validate_test_token(token, identity)
+        claims = jwt.decode(token, options={"verify_signature": False})
+        expires_at = min(int(claims["exp"]), int(time()) + SESSION_MAX_AGE)
+        token_id = token_urlsafe(32)
+        accounts.store.save_test_token(token_id, token, expires_at)
+        request.session["test_token_id"] = token_id
 
     @router.get("")
     async def show_connect(request: Request):
@@ -222,7 +237,7 @@ def add_connect_page(
             access_token = token.get("access_token")
             try:
                 await run_in_threadpool(
-                    validate_test_token, access_token, identity
+                    store_test_token, request, access_token, identity
                 )
             except HTTPException:
                 return await run_in_threadpool(
@@ -232,9 +247,6 @@ def add_connect_page(
                     status=422,
                     error="The provider did not return a usable API test token.",
                 )
-            return await run_in_threadpool(
-                page, request, identity, test_token=access_token
-            )
         return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
 
     @router.post("")
@@ -268,6 +280,8 @@ def add_connect_page(
     @router.post("/logout")
     def sign_out(request: Request, csrf: Annotated[str, Form()] = ""):
         form_identity(request, csrf)
+        if token_id := request.session.get("test_token_id"):
+            accounts.store.remove_test_token(token_id)
         request.session.clear()
         return page(request)
 

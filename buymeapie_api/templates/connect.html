@@ -30,6 +30,9 @@
     button.secondary { background: transparent; color: var(--accent); }
     button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
     .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-block-start: 1rem; }
+    .replace { margin-block: 1rem; }
+    summary { cursor: pointer; color: var(--accent); }
+    .replace form { margin-block-start: .65rem; }
     .error { color: var(--danger); overflow-wrap: anywhere; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   </style>
@@ -44,6 +47,14 @@
     {% endif %}
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     {% if signed_in %}
+      {% if username %}
+        <form method="post" action="/connect/unlink">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" class="danger">Disconnect account</button>
+        </form>
+        <details class="replace"{% if error %} open{% endif %}>
+          <summary>Replace connection</summary>
+      {% endif %}
       <form class="card" method="post" action="/connect">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>Buy Me a Pie username
@@ -54,13 +65,8 @@
         </label>
         <button type="submit">{{ "Replace connection" if username else "Connect account" }}</button>
       </form>
+      {% if username %}</details>{% endif %}
       <div class="actions">
-        {% if username %}
-          <form method="post" action="/connect/unlink">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button type="submit" class="danger">Disconnect account</button>
-          </form>
-        {% endif %}
         <form method="post" action="/connect/logout">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button type="submit" class="secondary">Sign out</button>
@@ -72,8 +78,26 @@
           <label>API access token
             <textarea name="access_token" rows="4" readonly spellcheck="false">{{ test_token }}</textarea>
           </label>
-          <button type="submit">Open Swagger UI</button>
+          <div class="actions">
+            <button type="button" class="secondary" id="copy-test-token">Copy token</button>
+            <button type="submit">Open Swagger UI</button>
+          </div>
+          <output id="copy-status" aria-live="polite"></output>
         </form>
+        <script nonce="{{ nonce }}">
+          document.getElementById("copy-test-token").addEventListener("click", async () => {
+            const field = document.querySelector("textarea[name=access_token]");
+            const status = document.getElementById("copy-status");
+            try {
+              await navigator.clipboard.writeText(field.value);
+              status.textContent = "Copied.";
+            } catch {
+              field.focus();
+              field.select();
+              status.textContent = "Copy the selected token.";
+            }
+          });
+        </script>
       {% endif %}
     {% else %}
       <a class="button" href="/connect">Sign in</a>
