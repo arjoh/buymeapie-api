@@ -6,7 +6,7 @@ from time import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from authlib.integrations.starlette_client import OAuth
@@ -64,9 +64,9 @@ def browser_setup(tmp_path, monkeypatch, request):
 
     def provider(request):
         if request.url.path == "/.well-known/openid-configuration":
-            return httpx.Response(200, json=metadata)
+            return httpx2.Response(200, json=metadata)
         if request.url.path == "/keys":
-            return httpx.Response(
+            return httpx2.Response(
                 200, json={"keys": [{**jwk, "kid": "id-key"}]}
             )
         assert request.url.path == "/redeem"
@@ -80,7 +80,7 @@ def browser_setup(tmp_path, monkeypatch, request):
         token = jwt.encode(
             claims, key, algorithm="RS256", headers={"kid": "id-key"}
         )
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "access_token": (
@@ -96,7 +96,7 @@ def browser_setup(tmp_path, monkeypatch, request):
 
     class MockOAuth(OAuth):
         def register(self, name, **kwargs):
-            kwargs["client_kwargs"]["transport"] = httpx.MockTransport(
+            kwargs["client_kwargs"]["transport"] = httpx2.MockTransport(
                 provider
             )
             return super().register(name, **kwargs)
@@ -153,11 +153,11 @@ def browser_setup(tmp_path, monkeypatch, request):
             scheme, encoded = request.headers["authorization"].split()
             assert scheme == "Basic"
             auth = b64decode(encoded).decode()
-            return httpx.Response(200 if auth.endswith(":0159") else 401)
-        return httpx.Response(200, json=[])
+            return httpx2.Response(200 if auth.endswith(":0159") else 401)
+        return httpx2.Response(200, json=[])
 
     store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
-    upstream = BuyMeAPie(httpx.MockTransport(buymeapie))
+    upstream = BuyMeAPie(httpx2.MockTransport(buymeapie))
     validator = TokenValidator(ISSUER, ORIGIN, metadata["jwks_uri"])
     monkeypatch.setattr(
         validator.keys,

@@ -6,7 +6,7 @@ from time import time
 from typing import Annotated
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 import jwt
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, FastAPI, Form, HTTPException, Request
@@ -205,7 +205,7 @@ def add_connect_page(
             response = await oidc.authorize_redirect(
                 request, settings.redirect_uri, **options
             )
-        except OAuthError, httpx.HTTPError, ValueError:
+        except OAuthError, httpx2.HTTPError, ValueError:
             return page(
                 request,
                 error="Could not reach the sign-in provider.",
@@ -230,7 +230,7 @@ def add_connect_page(
             subject = claims.get("sub")
             if not isinstance(subject, str) or not subject:
                 raise OAuthError(description="Missing OIDC identity")
-        except OAuthError, JoseError, httpx.HTTPError, ValueError:
+        except OAuthError, JoseError, httpx2.HTTPError, ValueError:
             request.session.clear()
             return page(
                 request, error="Sign-in failed. Please try again.", status=400
