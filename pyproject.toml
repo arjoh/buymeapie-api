@@ -2,6 +2,7 @@
 name = "buymeapie-api"
 version = "0.2.0"
 description = "Self-hosted API for Buy Me a Pie shopping lists"
+license = "MIT"
 readme = "README.md"
 requires-python = ">=3.14,<4"
 dependencies = [
