@@ -1,6 +1,6 @@
 [project]
 name = "buymeapie-api"
-version = "0.2.0"
+version = "0.2.1"
 description = "Self-hosted API for Buy Me a Pie shopping lists"
 license = "MIT"
 readme = "README.md"
