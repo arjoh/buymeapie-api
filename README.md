@@ -7,55 +7,49 @@ SQLite and encrypts the Buy Me a Pie username and PIN with Fernet.
 
 ## Pocket ID setup
 
-Use Pocket ID 2.10 or later. This API expects Pocket ID's default RS256 access
-tokens. For more detail, see [Pocket ID's API setup guide](https://pocket-id.org/docs/guides/apis).
+Use Pocket ID 2.10 or later with its default RS256 access tokens. See the
+[Pocket ID API setup guide](https://pocket-id.org/docs/guides/apis).
 
-1. **Register the API.** In **Administration → APIs → Add API**, create an
-   API named `Buy Me a Pie`. Choose a resource identifier, for example
-   `https://groceries.example.com`. It identifies the token audience and
-   does not need to resolve to a website. Add two separate permission keys:
-   `lists:read` and `lists:write`. The display names can be anything.
-2. **Register the caller.** In **Administration → OIDC Clients**, create or
-   select the client that will call this API. Under **Access**, allow your
-   test account's group to sign in. Under **API access**, select the API
-   from step 1 and grant both permissions as **User-delegated access**.
-   For a terminal test, use a **Public client**, enable **Allow device
-   code sign-in**, and copy its Client ID. The device flow needs no callback.
-3. **Configure this service.** Copy `.env.example` to `.env`. Set
-   `OIDC_ISSUER` to the `issuer` from your Pocket ID discovery document
-   (`/.well-known/openid-configuration`) and `OIDC_AUDIENCE` to the exact
-   resource from step 1, without a trailing slash. If needed, set
-   `OIDC_JWKS_URL` to a reachable signing-key URL for that same issuer.
+| When | Environment variables |
+| --- | --- |
+| Every API deployment, including local runs and Docker | `OIDC_ISSUER`, `OIDC_AUDIENCE` |
+| If the issuer publishes its signing keys at a different URL | `OIDC_JWKS_URL` |
+| Enable browser sign-in at `/connect` | `CONNECT_OIDC_CLIENT_ID`, `CONNECT_OIDC_CLIENT_SECRET`, `CONNECT_REDIRECT_URI`, `CONNECT_SESSION_SECRET` |
+| Test with a browser token in Swagger | The four `/connect` settings and `CONNECT_SHOW_TEST_TOKEN=true` |
+| Run `scripts/login.sh` or the live smoke test | `OIDC_ISSUER`, `OIDC_AUDIENCE`, `POCKET_ID_TEST_CLIENT_ID` in the shell |
 
-A web or native client can use the authorization code flow with PKCE and its
-registered callback URL. It requests `resource` with the identifier from
-step 1 and `scope=openid lists:read lists:write`. API requests use
-`Authorization: Bearer <access-token>`.
+### Configure the API
 
-### Test from a terminal
+1. In **Administration → APIs → Add API**, create an API named `Buy Me a Pie`.
+   Choose a resource identifier such as `https://groceries.example.com` and
+   add the permission keys `lists:read` and `lists:write`. The resource
+   identifier serves as the audience for access tokens and can be a URL that
+   has no website behind it.
+2. Copy `.env.example` to `.env` and set these two values for the API server.
 
-After generating the key and starting the API, export `OIDC_ISSUER`,
-`OIDC_AUDIENCE`, and `POCKET_ID_TEST_CLIENT_ID` (the public client ID from
-step 2). The script reads only its process environment and requires `curl`
-and `jq`. If those variables are already exported, run `./scripts/login.sh`
-directly. See the [direnv setup](#optional-load-the-environment-with-direnv)
-below for automatic loading. If you keep them in the shell-compatible `.env` from this README,
-load it from the repository root in a subshell:
+   - `OIDC_ISSUER` must match the `issuer` in Pocket ID's
+     `/.well-known/openid-configuration` document.
+   - `OIDC_AUDIENCE` must match the exact resource identifier from step 1.
 
-```sh
-(
-  set -a
-  . ./.env
-  set +a
-  ./scripts/login.sh
-)
-```
+   The API checks both values in incoming access tokens. Leave
+   `OIDC_JWKS_URL` empty if the signing keys are served at
+   `<issuer>/.well-known/jwks.json`. Otherwise, use the `jwks_uri` from the
+   discovery document.
+3. [Create the encryption key](#create-the-encryption-key), then
+   [start with Docker Compose](#docker-compose) or [run locally](#run-locally).
 
-Open the verification link, approve the request in Pocket ID, and press Enter
-in the terminal. The script prints the access token. Paste it into
-**Authorize** in the local Swagger UI and try `GET /account`. A response of
-`{"linked":false}` means the token worked and this account has no Buy Me a Pie
-link yet.
+### Authorize a REST client
+
+In **Administration → OIDC Clients**, register the app that will call the API.
+Under **Access**, allow its users or groups. Under **API access**, select the
+registered API and grant the permissions the app needs as **User-delegated
+access**.
+
+For the authorization code flow with PKCE, register the client's callback URL
+and request the API identifier as `resource` and the permissions as scopes,
+for example `scope=openid lists:read lists:write`. Send the returned access
+token as `Authorization: Bearer <access-token>` on API requests. For terminal
+testing, follow the [device-flow setup](#test-from-a-terminal).
 
 ## Create the encryption key
 
@@ -121,7 +115,7 @@ To get a new token, sign out and sign in again.
 
 ## Run locally
 
-Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,
+Install Python 3.14 and Poetry 2.5.2. After [configuring the API](#configure-the-api) and creating the encryption key,
 run the following from the repository root. If direnv already exports your
 settings, skip the three lines that load `.env`.
 
@@ -172,7 +166,8 @@ starting the debugger.
 
 ## Docker Compose
 
-After completing the first-time setup on the Docker host, start the container.
+After [configuring the API](#configure-the-api) and creating the encryption key
+on the Docker host, start the container.
 
 ```sh
 docker compose up --build -d
@@ -252,10 +247,40 @@ The Buy Me a Pie client follows the request format documented by the
 [existing community implementation](https://github.com/glitchcrab/buy-me-a-pie-mcp).
 The upstream API is undocumented and can change.
 
+## Test from a terminal
+
+For device-flow testing, create a **Public client** in Pocket ID, enable
+**Allow device code sign-in**, and allow your test account or group under
+**Access**. Grant the client **User-delegated access** to the API with
+`lists:read` and `lists:write`. This client needs no callback URL.
+
+Set `POCKET_ID_TEST_CLIENT_ID` to that client's ID. Once the API is running,
+export it alongside `OIDC_ISSUER` and `OIDC_AUDIENCE`. The script reads its
+process environment and requires `curl` and `jq`. If the variables are
+already exported, for example through [direnv](#optional-load-the-environment-with-direnv),
+run `./scripts/login.sh` directly. To load them from `.env` for just this
+command, run from the repository root:
+
+```sh
+(
+  set -a
+  . ./.env
+  set +a
+  ./scripts/login.sh
+)
+```
+
+Open the verification link, approve the request in Pocket ID, and press Enter
+in the terminal. The script prints the access token. Paste it into
+**Authorize** in the local Swagger UI and try `GET /account`. A response of
+`{"linked":false}` means the token worked and this account has no Buy Me a Pie
+link yet.
+
 ## Live smoke test
 
-Export your local settings, including the Pocket ID settings and
-`CREDENTIAL_KEY_FILE`. You can use direnv to load them from `.env`. Then run:
+Configure the [terminal test client](#test-from-a-terminal) and export the
+same three variables, plus `CREDENTIAL_KEY_FILE` for your local encryption key.
+You can use direnv to load them from `.env`. Then run:
 
 ```sh
 ./scripts/smoke-test.sh
