@@ -102,7 +102,7 @@ def add_connect_page(
         secret_key=settings.session_secret,
         session_cookie="buymeapie_connect",
         max_age=3600,
-        path=CONNECT,
+        path="/",
         https_only=settings.redirect_uri.startswith("https:"),
     )
     oauth = OAuth()

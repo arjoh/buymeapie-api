@@ -107,8 +107,8 @@ def browser_setup(tmp_path, monkeypatch, request):
         assert response.status_code == 302
         cookie = response.headers["set-cookie"].lower()
         assert all(
-            flag in cookie
-            for flag in ("httponly", "secure", "samesite=lax", "path=/connect")
+            flag in cookie.split("; ")
+            for flag in ("httponly", "secure", "samesite=lax", "path=/")
         )
         authorize = urlsplit(response.headers["location"])
         assert (
@@ -210,7 +210,9 @@ def test_link_lifecycle_and_user_isolation(browser_setup):
     assert "Alice &lt;test&gt;" in response.text
     assert "0159" not in response.text
     assert response.headers["cache-control"] == "no-store"
-    assert client.get("/account").status_code == 401
+    unauthorized = client.get("/account")
+    assert "buymeapie_connect=" in unauthorized.request.headers["cookie"]
+    assert unauthorized.status_code == 401
     assert client.get("/account", headers=bearer).json() == {"linked": True}
 
     rejected = client.post(
