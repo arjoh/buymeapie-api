@@ -3,10 +3,8 @@
 import os
 
 import uvicorn
-from dotenv import load_dotenv
 
 if __name__ == "__main__":
-    load_dotenv(".env")
     uvicorn.run(
         "buymeapie_api.app:create_app",
         factory=True,

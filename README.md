@@ -118,15 +118,20 @@ To get a new token, sign out and sign in again.
 ## Run locally
 
 Install Python 3.14 and Poetry 2.5.2. After completing the first-time setup,
-run the following from the repository root.
+run the following from the repository root. If direnv already exports your
+settings, skip the three lines that load `.env`.
 
 ```sh
 poetry env use 3.14
 poetry sync
-poetry run python scripts/run-local.py
+set -a
+. ./.env
+set +a
+poetry run ./scripts/run-local.py
 ```
 
-Set `API_PORT` in `.env` to choose the local port (default `8000`). For example,
+The launcher and API read their process environment. Set `API_PORT` there
+to choose the local port (default `8000`). For example,
 with `API_PORT=16160`, open [the API docs](http://127.0.0.1:16160/docs) or check
 `curl -fsS http://127.0.0.1:16160/healthz`. The app creates
 `data/accounts.sqlite3` on first startup. The health endpoint works without an
@@ -146,19 +151,20 @@ direnv exec . poetry sync
 
 The example loads `.env` when it exists and uses `layout python3` with the
 existing `.venv`. With the direnv shell hook active, you can then run
-`./scripts/login.sh` directly from the project directory.
+`./scripts/run-local.py` and `./scripts/login.sh` directly from the project directory.
 
 ### Debug in VS Code
 
-Open the repository folder in VS Code with the **Python** and **Python Debugger**
-extensions installed. Run **Python: Select Interpreter** and choose the
+Launch VS Code from the configured shell with `code .`, with the **Python**
+and **Python Debugger** extensions installed. Run **Python: Select Interpreter** and choose the
 environment reported by `poetry env info --executable`. In **Run and Debug**,
 select **Buy Me a Pie API** and press **F5**. The debugger uses the same launcher
-as the terminal, which reads `.env` at startup. Uvicorn uses Watchfiles to reload
+and process environment as the terminal. Uvicorn uses Watchfiles to reload
 the API when Python files in `buymeapie_api/` change. VS Code debugs the worker
 subprocess so breakpoints remain available after reload.
-Restart the debug session to apply changes to `.env`. Stop any CLI or Docker
-instance using the configured port before starting the debugger.
+If the exported settings change, fully quit VS Code and reopen it from the
+updated shell. Stop any CLI or Docker instance using the configured port before
+starting the debugger.
 
 ## Docker Compose
 
