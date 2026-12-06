@@ -10,6 +10,7 @@ services:
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     environment:
+      UVICORN_ROOT_PATH: ${UVICORN_ROOT_PATH:-}
       OIDC_ISSUER: ${OIDC_ISSUER:?Set OIDC_ISSUER in .env}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE in .env}
       OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}

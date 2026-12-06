@@ -71,7 +71,7 @@ class ConnectSettings:
         if (
             not uri.hostname
             or uri.username is not None
-            or uri.path != "/connect/callback"
+            or not uri.path.endswith(f"{CONNECT}/callback")
             or uri.query
             or uri.fragment
             or (
@@ -103,8 +103,10 @@ def add_connect_page(
     router = APIRouter(prefix=CONNECT, include_in_schema=False)
 
     @app.get("/", include_in_schema=False)
-    def connect_home():
-        return RedirectResponse(CONNECT, headers=HEADERS)
+    def connect_home(request: Request):
+        return RedirectResponse(
+            request.url_for("show_connect").path, headers=HEADERS
+        )
 
     app.add_middleware(
         SessionMiddleware,
@@ -252,7 +254,11 @@ def add_connect_page(
                     status=422,
                     error="The provider did not return a usable API test token.",
                 )
-        return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
+        return RedirectResponse(
+            request.url_for("show_connect").path,
+            status_code=303,
+            headers=HEADERS,
+        )
 
     @router.post("")
     def save_link(
@@ -275,12 +281,20 @@ def add_connect_page(
             return page(
                 request, identity, error=exc.detail, status=exc.status_code
             )
-        return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
+        return RedirectResponse(
+            request.url_for("show_connect").path,
+            status_code=303,
+            headers=HEADERS,
+        )
 
     @router.post("/unlink")
     def unlink(request: Request, csrf: Annotated[str, Form()] = ""):
         accounts.remove(form_identity(request, csrf))
-        return RedirectResponse(CONNECT, status_code=303, headers=HEADERS)
+        return RedirectResponse(
+            request.url_for("show_connect").path,
+            status_code=303,
+            headers=HEADERS,
+        )
 
     @router.post("/logout")
     def sign_out(request: Request, csrf: Annotated[str, Form()] = ""):
@@ -292,7 +306,7 @@ def add_connect_page(
 
     if settings.test_token_audience is not None:
 
-        @app.post("/docs", include_in_schema=False)
+        @app.post(app.docs_url, include_in_schema=False)
         def preauthorized_docs(
             request: Request,
             csrf: Annotated[str, Form()] = "",
@@ -305,7 +319,7 @@ def add_connect_page(
                 request=request,
                 name="swagger.html",
                 context={
-                    "openapi_url": app.openapi_url,
+                    "openapi_url": request.url_for("openapi").path,
                     "bearer_scheme": bearer_scheme,
                     "access_token": access_token,
                     "nonce": nonce,

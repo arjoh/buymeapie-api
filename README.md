@@ -187,6 +187,38 @@ availability and `/docs` to inspect the API. Back up the SQLite volume and
 retain the original encryption key separately. Both are needed to restore
 account links.
 
+### Serve under a path prefix
+
+For a URL such as `https://example.com/groceries/`, set
+`UVICORN_ROOT_PATH=/groceries` in the Compose `.env` and recreate the
+container with `docker compose up -d`. Use a leading slash and omit the
+trailing slash. Leave the setting empty when serving from the host root.
+
+On the existing HTTPS Proxy Host in Nginx Proxy Manager, add this in
+**Advanced**. This example assumes NPM and the API share a Docker network
+and that `buymeapie-api` is the API's alias on that network.
+
+```nginx
+location = /groceries {
+    return 308 /groceries/;
+}
+
+location /groceries/ {
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_pass http://buymeapie-api:8000/;
+}
+```
+
+The trailing slash on `proxy_pass` strips `/groceries` on the way to
+Uvicorn. Requests to `/groceries/healthz` and `/groceries/docs` should
+then reach the API. REST clients use `https://example.com/groceries` as
+their base URL. Keep `OIDC_AUDIENCE` set to the API's registered resource.
+
+If you enable browser sign-in, register
+`https://example.com/groceries/connect/callback` with the OIDC provider and
+set `CONNECT_REDIRECT_URI` to that exact URL.
+
 ## API
 
 | Method and path | Permission | Purpose |

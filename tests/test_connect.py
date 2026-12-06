@@ -21,18 +21,23 @@ from buymeapie_api.upstream import BuyMeAPie
 
 ISSUER = "https://id.example.test"
 ORIGIN = "https://groceries.example.test"
-CALLBACK = f"{ORIGIN}/connect/callback"
 
 
 @pytest.fixture
-def browser_setup(tmp_path, monkeypatch, request):
+def root_path():
+    return ""
+
+
+@pytest.fixture
+def browser_setup(tmp_path, monkeypatch, request, root_path):
+    callback = f"{ORIGIN}{root_path}/connect/callback"
     test_token_scope = getattr(request, "param", "")
     for key, value in {
         "OIDC_ISSUER": ISSUER,
         "OIDC_AUDIENCE": ORIGIN,
         "CONNECT_OIDC_CLIENT_ID": "browser",
         "CONNECT_OIDC_CLIENT_SECRET": "client-secret",
-        "CONNECT_REDIRECT_URI": CALLBACK,
+        "CONNECT_REDIRECT_URI": callback,
         "CONNECT_SESSION_SECRET": "a" * 64,
         "CONNECT_SHOW_TEST_TOKEN": "true" if test_token_scope else "false",
     }.items():
@@ -72,7 +77,7 @@ def browser_setup(tmp_path, monkeypatch, request):
         assert request.url.path == "/redeem"
         assert request.headers["authorization"].startswith("Basic ")
         body = parse_qs(request.content.decode())
-        assert body["redirect_uri"] == [CALLBACK]
+        assert body["redirect_uri"] == [callback]
         grant, claims = grants.pop(body["code"][0])
         verifier = body["code_verifier"][0]
         challenge = urlsafe_b64encode(sha256(verifier.encode()).digest())
@@ -104,7 +109,7 @@ def browser_setup(tmp_path, monkeypatch, request):
     monkeypatch.setattr("buymeapie_api.connect.OAuth", MockOAuth)
 
     def begin_login(client):
-        response = client.get("/connect", follow_redirects=False)
+        response = client.get(f"{root_path}/connect", follow_redirects=False)
         assert response.status_code == 302
         cookie = response.headers["set-cookie"].lower()
         assert all(
@@ -117,7 +122,7 @@ def browser_setup(tmp_path, monkeypatch, request):
             == metadata["authorization_endpoint"]
         )
         grant = {k: v[0] for k, v in parse_qs(authorize.query).items()}
-        assert grant["redirect_uri"] == CALLBACK
+        assert grant["redirect_uri"] == callback
         if test_token_scope:
             assert grant["resource"] == ORIGIN
             assert grant["scope"] == "openid lists:read lists:write"
@@ -143,7 +148,7 @@ def browser_setup(tmp_path, monkeypatch, request):
             },
         )
         return client.get(
-            "/connect/callback",
+            f"{root_path}/connect/callback",
             params={"code": subject, "state": grant["state"]},
             follow_redirects=False,
         )
@@ -166,7 +171,9 @@ def browser_setup(tmp_path, monkeypatch, request):
     )
     access_token = api_token("alice", "lists:read")
     with TestClient(
-        create_app(validator, store, upstream), base_url=ORIGIN
+        create_app(validator, store, upstream),
+        base_url=ORIGIN,
+        root_path=root_path,
     ) as client:
         yield client, store, begin_login, login, {
             "Authorization": f"Bearer {access_token}"
@@ -178,79 +185,103 @@ def csrf_from(response):
     return re.search(r'name="csrf" value="([^"]+)"', response.text)[1]
 
 
-def test_link_lifecycle_and_user_isolation(browser_setup):
+@pytest.mark.parametrize("root_path", ["", "/groceries"])
+def test_link_lifecycle_and_user_isolation(browser_setup, root_path):
     client, store, _, login, bearer = browser_setup
-    home = client.get("/", follow_redirects=False)
+    home = client.get(f"{root_path}/", follow_redirects=False)
     assert home.status_code == 307
-    assert home.headers["location"] == "/connect"
+    assert home.headers["location"] == f"{root_path}/connect"
     alice = Identity(ISSUER, "alice")
     bob = Identity(ISSUER, "bob")
     store.save(bob, Credentials("bob-private", "0159"))
     assert (
         client.post(
-            "/connect", data={"username": "alice", "pin": "0159"}
+            f"{root_path}/connect", data={"username": "alice", "pin": "0159"}
         ).status_code
         == 401
     )
-    assert login(client).status_code == 303
-    page = client.get("/connect")
+    callback = login(client)
+    assert callback.status_code == 303
+    assert callback.headers["location"] == f"{root_path}/connect"
+    page = client.get(f"{root_path}/connect")
     assert "No account connected" in page.text
+    assert f'action="{root_path}/connect"' in page.text
+    assert f'action="{root_path}/connect/logout"' in page.text
     assert "API access token" not in page.text
-    assert 'href="/docs"' in page.text and "Open Swagger UI" in page.text
-    assert client.post("/docs").status_code == 405
+    assert (
+        f'href="{root_path}/docs"' in page.text
+        and "Open Swagger UI" in page.text
+    )
+    assert client.post(f"{root_path}/docs").status_code == 405
     assert "bob-private" not in page.text
     csrf = csrf_from(page)
 
     assert (
         client.post(
-            "/connect",
+            f"{root_path}/connect",
             data={"username": "alice", "pin": "0159", "csrf": "wrong"},
         ).status_code
         == 403
     )
     assert store.get(alice) is None
     response = client.post(
-        "/connect",
+        f"{root_path}/connect",
         data={"username": " Alice <test> ", "pin": "0159", "csrf": csrf},
     )
+    assert response.url.path == f"{root_path}/connect"
+    assert f'action="{root_path}/connect/unlink"' in response.text
     assert "Alice &lt;test&gt;" in response.text
     assert "0159" not in response.text
     assert response.headers["cache-control"] == "no-store"
-    unauthorized = client.get("/account")
+    unauthorized = client.get(f"{root_path}/account")
     assert "buymeapie_connect=" in unauthorized.request.headers["cookie"]
     assert unauthorized.status_code == 401
-    assert client.get("/account", headers=bearer).json() == {"linked": True}
+    assert client.get(f"{root_path}/account", headers=bearer).json() == {
+        "linked": True
+    }
 
     rejected = client.post(
-        "/connect", data={"username": "wrong", "pin": "secret", "csrf": csrf}
+        f"{root_path}/connect",
+        data={"username": "wrong", "pin": "secret", "csrf": csrf},
     )
     assert rejected.status_code == 422
     assert "secret" not in rejected.text
     assert store.get(alice).username == "Alice <test>"
     assert (
         client.post(
-            "/connect",
+            f"{root_path}/connect",
             data={"username": "new-alice", "pin": "0159", "csrf": csrf},
         ).status_code
         == 200
     )
     assert store.get(alice).username == "new-alice"
 
-    assert client.post("/connect/unlink").status_code == 403
-    assert (
-        client.post("/connect/unlink", data={"csrf": csrf}).status_code == 200
+    assert client.post(f"{root_path}/connect/unlink").status_code == 403
+    unlinked = client.post(
+        f"{root_path}/connect/unlink",
+        data={"csrf": csrf},
+        follow_redirects=False,
     )
+    assert unlinked.status_code == 303
+    assert unlinked.headers["location"] == f"{root_path}/connect"
     assert store.get(alice) is None
     assert store.get(bob).username == "bob-private"
-    assert client.get("/account", headers=bearer).json() == {"linked": False}
-    assert (
-        client.post("/connect/logout", data={"csrf": csrf}).status_code == 200
+    assert client.get(f"{root_path}/account", headers=bearer).json() == {
+        "linked": False
+    }
+    signed_out = client.post(
+        f"{root_path}/connect/logout", data={"csrf": csrf}
     )
+    assert signed_out.status_code == 200
+    assert f'href="{root_path}/connect"' in signed_out.text
     assert (
-        client.post("/connect/unlink", data={"csrf": csrf}).status_code == 401
+        client.post(
+            f"{root_path}/connect/unlink", data={"csrf": csrf}
+        ).status_code
+        == 401
     )
     assert login(client, "bob").status_code == 303
-    assert "bob-private" in client.get("/connect").text
+    assert "bob-private" in client.get(f"{root_path}/connect").text
 
 
 def test_callback_rejects_wrong_state(browser_setup):
@@ -273,12 +304,15 @@ def test_callback_rejects_invalid_id_token(browser_setup, claims):
 @pytest.mark.parametrize(
     "browser_setup", ["lists:read lists:write"], indirect=True
 )
-def test_debug_login_keeps_a_usable_access_token_after_linking(browser_setup):
+@pytest.mark.parametrize("root_path", ["", "/groceries"])
+def test_debug_login_keeps_a_usable_access_token_after_linking(
+    browser_setup, root_path
+):
     client, store, _, login, _ = browser_setup
-    assert client.post("/docs").status_code == 401
+    assert client.post(f"{root_path}/docs").status_code == 401
     callback = login(client)
     assert callback.status_code == 303
-    response = client.get("/connect")
+    response = client.get(f"{root_path}/connect")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["referrer-policy"] == "no-referrer"
@@ -291,50 +325,68 @@ def test_debug_login_keeps_a_usable_access_token_after_linking(browser_setup):
     token_id = loads(cookie)["test_token_id"]
     assert token.encode() not in store.path.read_bytes()
     assert (
-        '<form class="card test-token" method="post" action="/docs"'
+        f'<form class="card test-token" method="post" action="{root_path}/docs"'
         in response.text
     )
-    assert token not in client.get("/docs").text
+    standard_docs = client.get(f"{root_path}/docs")
+    assert standard_docs.status_code == 200
+    assert f"{root_path}/openapi.json" in standard_docs.text
+    assert token not in standard_docs.text
 
     fields = {"access_token": token, "csrf": csrf_from(response)}
     assert "Copy token" in response.text
     linked = client.post(
-        "/connect",
+        f"{root_path}/connect",
         data={"csrf": fields["csrf"], "username": "alice", "pin": "0159"},
     )
-    assert linked.url.path == "/connect"
+    assert linked.url.path == f"{root_path}/connect"
     assert token in linked.text
     assert "Open Swagger UI" in linked.text
-    assert client.post("/docs", data={**fields, "csrf": ""}).status_code == 403
-    docs = client.post("/docs", data=fields)
+    assert (
+        client.post(
+            f"{root_path}/docs", data={**fields, "csrf": ""}
+        ).status_code
+        == 403
+    )
+    docs = client.post(f"{root_path}/docs", data=fields)
     assert docs.status_code == 200
-    assert docs.url.path == "/docs"
+    assert docs.url.path == f"{root_path}/docs"
     assert docs.url.query == b""
     assert docs.headers["cache-control"] == "no-store"
     assert "persistAuthorization: false" in docs.text
     assert f'"HTTPBearer", "{token}"' in docs.text
-    assert (
-        "HTTPBearer"
-        in client.get("/openapi.json").json()["components"]["securitySchemes"]
-    )
+    assert f'url: "{root_path}/openapi.json"' in docs.text
+    schema = client.get(f"{root_path}/openapi.json").json()
+    assert "HTTPBearer" in schema["components"]["securitySchemes"]
+    assert "/account" in schema["paths"]
+    if root_path:
+        assert {"url": root_path} in schema["servers"]
+    else:
+        assert "servers" not in schema
 
     bearer = {"Authorization": f"Bearer {token}"}
-    assert client.get("/account", headers=bearer).json() == {"linked": True}
-    assert client.delete("/account", headers=bearer).status_code == 204
-    assert token in client.get("/connect").text
+    assert client.get(f"{root_path}/account", headers=bearer).json() == {
+        "linked": True
+    }
+    assert (
+        client.delete(f"{root_path}/account", headers=bearer).status_code
+        == 204
+    )
+    assert token in client.get(f"{root_path}/connect").text
     assert (
         client.post(
-            "/connect/logout", data={"csrf": fields["csrf"]}
+            f"{root_path}/connect/logout", data={"csrf": fields["csrf"]}
         ).status_code
         == 200
     )
     assert store.get_test_token(token_id) is None
     assert login(client, "bob").status_code == 303
-    another_session = client.get("/connect")
+    another_session = client.get(f"{root_path}/connect")
     assert token not in another_session.text
     assert (
         client.post(
-            "/docs", data={**fields, "csrf": csrf_from(another_session)}
+            f"{root_path}/docs",
+            data={**fields, "csrf": csrf_from(another_session)},
         ).status_code
         == 403
     )
