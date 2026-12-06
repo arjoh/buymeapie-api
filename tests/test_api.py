@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 from time import time
@@ -20,7 +21,7 @@ AUDIENCE = "https://groceries.example.test"
 
 
 @pytest.fixture
-def api(tmp_path, mocker):
+def oauth(mocker):
     signing_key = rsa.generate_private_key(
         public_exponent=65537, key_size=2048
     )
@@ -30,10 +31,34 @@ def api(tmp_path, mocker):
         "get_signing_key_from_jwt",
         return_value=SimpleNamespace(key=signing_key.public_key()),
     )
+
+    def headers(subject="alice", token_type="at+jwt", **overrides):
+        claims = {
+            "iss": ISSUER,
+            "aud": AUDIENCE,
+            "sub": subject,
+            "exp": int(time()) + 60,
+            "scope": "openid lists:read lists:write",
+            **overrides,
+        }
+        token = jwt.encode(
+            claims,
+            signing_key,
+            algorithm="RS256",
+            headers={"typ": token_type, "kid": "test-key"},
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    return validator, headers
+
+
+@pytest.fixture
+def api(tmp_path, oauth):
+    validator, headers = oauth
     store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
     calls = []
 
-    def buymeapie(request):
+    async def buymeapie(request):
         auth = request.headers["authorization"].split()[1]
         username, pin = base64.b64decode(auth).decode().split(":", 1)
         path = request.url.path
@@ -63,23 +88,6 @@ def api(tmp_path, mocker):
                 201, json={"id": 42, **json.loads(request.content)}
             )
         return httpx2.Response(204)
-
-    def headers(subject="alice", token_type="at+jwt", **overrides):
-        claims = {
-            "iss": ISSUER,
-            "aud": AUDIENCE,
-            "sub": subject,
-            "exp": int(time()) + 60,
-            "scope": "openid lists:read lists:write",
-            **overrides,
-        }
-        token = jwt.encode(
-            claims,
-            signing_key,
-            algorithm="RS256",
-            headers={"typ": token_type, "kid": "test-key"},
-        )
-        return {"Authorization": f"Bearer {token}"}
 
     with TestClient(
         create_app(
@@ -254,3 +262,66 @@ def test_validation_does_not_echo_credentials(api):
     assert response.status_code == 422
     assert "private-value" not in response.text
     assert calls == []
+
+
+def test_upstream_requests_overlap_with_isolated_credentials(tmp_path, oauth):
+    validator, headers = oauth
+    store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
+    pins = {"alice": "0159", "bob": "0268"}
+    calls = {username: [] for username in pins}
+
+    async def check_concurrent_requests():
+        # Both requests must reach the same upstream stage before either
+        # can finish. The /lists barrier is reused for the read requests.
+        gates = {path: asyncio.Barrier(2) for path in ("/bauth", "/lists")}
+
+        async def buymeapie(request):
+            scheme, encoded = request.headers["authorization"].split()
+            username, pin = base64.b64decode(encoded).decode().split(":", 1)
+            assert scheme == "Basic"
+            assert pin == pins[username]
+            path = request.url.path
+            calls[username].append((request.method, path))
+            await gates[path].wait()
+            if path == "/bauth":
+                return httpx2.Response(200)
+            return httpx2.Response(200, json=[{"id": 1, "name": username}])
+
+        upstream = BuyMeAPie(httpx2.MockTransport(buymeapie))
+        app = create_app(validator, store, upstream)
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app), base_url=AUDIENCE
+            ) as client,
+            asyncio.timeout(5),
+        ):
+            auth = {username: headers(username) for username in pins}
+            linked = await asyncio.gather(
+                *(
+                    client.put(
+                        "/account",
+                        headers=auth[username],
+                        json={"username": username, "pin": pin},
+                    )
+                    for username, pin in pins.items()
+                )
+            )
+            assert [response.status_code for response in linked] == [200, 200]
+
+            lists = await asyncio.gather(
+                *(
+                    client.get("/lists", headers=token)
+                    for token in auth.values()
+                )
+            )
+            assert [response.status_code for response in lists] == [200, 200]
+            assert [response.json()[0]["name"] for response in lists] == list(
+                pins
+            )
+
+    asyncio.run(check_concurrent_requests())
+    assert calls == {
+        username: [("GET", "/bauth"), ("GET", "/lists"), ("GET", "/lists")]
+        for username in pins
+    }

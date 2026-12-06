@@ -1,5 +1,5 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -33,14 +33,14 @@ class UpstreamError(Exception):
 
 
 class BuyMeAPie:
-    def __init__(self, transport: httpx2.BaseTransport | None = None):
+    def __init__(self, transport: httpx2.AsyncBaseTransport | None = None):
         self.transport = transport
 
-    @contextmanager
-    def session(
+    @asynccontextmanager
+    async def session(
         self, credentials: Credentials, *, verify_login: bool = True
-    ) -> Iterator[httpx2.Client]:
-        with httpx2.Client(
+    ) -> AsyncIterator[httpx2.AsyncClient]:
+        async with httpx2.AsyncClient(
             base_url=BASE_URL,
             auth=(credentials.username, credentials.pin),
             headers={"Accept": "application/json", "Origin": BASE_URL},
@@ -48,13 +48,15 @@ class BuyMeAPie:
             transport=self.transport,
         ) as client:
             if verify_login:
-                self.request(client, "GET", "/bauth")
+                await self.request(client, "GET", "/bauth")
             yield client
 
     @staticmethod
-    def request(client: httpx2.Client, method: str, path: str, **kwargs):
+    async def request(
+        client: httpx2.AsyncClient, method: str, path: str, **kwargs
+    ):
         try:
-            response = client.request(method, path, **kwargs)
+            response = await client.request(method, path, **kwargs)
             response.raise_for_status()
         except httpx2.TimeoutException:
             raise UpstreamError(504, "Buy Me a Pie timed out") from None
@@ -82,17 +84,20 @@ class BuyMeAPie:
                 502, "Unexpected Buy Me a Pie response"
             ) from None
 
-    def lists(
+    async def lists(
         self, credentials: Credentials, *, verify_login: bool = False
     ) -> list[ShoppingList]:
-        with self.session(credentials, verify_login=verify_login) as client:
-            return self.parse(
-                self.request(client, "GET", "/lists"), list[ShoppingList]
-            )
+        async with self.session(
+            credentials, verify_login=verify_login
+        ) as client:
+            response = await self.request(client, "GET", "/lists")
+            return self.parse(response, list[ShoppingList])
 
-    def create_list(self, credentials: Credentials, name: str) -> ShoppingList:
-        with self.session(credentials) as client:
-            response = self.request(
+    async def create_list(
+        self, credentials: Credentials, name: str
+    ) -> ShoppingList:
+        async with self.session(credentials) as client:
+            response = await self.request(
                 client,
                 "POST",
                 "/lists",
@@ -104,13 +109,19 @@ class BuyMeAPie:
             )
             return self.parse(response, ShoppingList)
 
-    def delete_list(self, credentials: Credentials, list_id: str) -> None:
-        with self.session(credentials) as client:
-            self.request(client, "DELETE", f"/lists/{list_id}")
+    async def delete_list(
+        self, credentials: Credentials, list_id: str
+    ) -> None:
+        async with self.session(credentials) as client:
+            await self.request(client, "DELETE", f"/lists/{list_id}")
 
-    def items(self, credentials: Credentials, list_id: str) -> list[Item]:
-        with self.session(credentials) as client:
-            response = self.request(client, "GET", f"/lists/{list_id}/items")
+    async def items(
+        self, credentials: Credentials, list_id: str
+    ) -> list[Item]:
+        async with self.session(credentials) as client:
+            response = await self.request(
+                client, "GET", f"/lists/{list_id}/items"
+            )
             try:
                 items = TypeAdapter(list[dict]).validate_json(response.content)
                 return [
@@ -123,11 +134,11 @@ class BuyMeAPie:
                     502, "Unexpected Buy Me a Pie response"
                 ) from None
 
-    def add_item(
+    async def add_item(
         self, credentials: Credentials, list_id: str, name: str, amount: str
     ) -> Item:
-        with self.session(credentials) as client:
-            response = self.request(
+        async with self.session(credentials) as client:
+            response = await self.request(
                 client,
                 "POST",
                 f"/lists/{list_id}/items",
@@ -135,7 +146,7 @@ class BuyMeAPie:
             )
             return self.parse(response, Item)
 
-    def replace_item(
+    async def replace_item(
         self,
         credentials: Credentials,
         list_id: str,
@@ -144,8 +155,8 @@ class BuyMeAPie:
         amount: str,
         purchased: bool,
     ) -> None:
-        with self.session(credentials) as client:
-            self.request(
+        async with self.session(credentials) as client:
+            await self.request(
                 client,
                 "PUT",
                 f"/lists/{list_id}/items/{item_id}",
@@ -156,8 +167,10 @@ class BuyMeAPie:
                 },
             )
 
-    def delete_item(
+    async def delete_item(
         self, credentials: Credentials, list_id: str, item_id: str
     ) -> None:
-        with self.session(credentials) as client:
-            self.request(client, "DELETE", f"/lists/{list_id}/items/{item_id}")
+        async with self.session(credentials) as client:
+            await self.request(
+                client, "DELETE", f"/lists/{list_id}/items/{item_id}"
+            )

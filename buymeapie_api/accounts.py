@@ -3,6 +3,7 @@ from typing import Annotated
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from starlette.concurrency import run_in_threadpool
 
 from .auth import Identity
 from .storage import AccountStore, Credentials
@@ -31,10 +32,10 @@ class AccountLinks:
                 500, "Stored credentials cannot be decrypted"
             ) from None
 
-    def save(self, identity: Identity, payload: AccountInput) -> None:
+    async def save(self, identity: Identity, payload: AccountInput) -> None:
         account = Credentials(payload.username, payload.pin.get_secret_value())
-        self.upstream.lists(account, verify_login=True)
-        self.store.save(identity, account)
+        await self.upstream.lists(account, verify_login=True)
+        await run_in_threadpool(self.store.save, identity, account)
 
     def remove(self, identity: Identity) -> None:
         self.store.remove(identity)

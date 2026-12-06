@@ -266,7 +266,7 @@ def add_connect_page(
         )
 
     @router.post("")
-    def save_link(
+    async def save_link(
         request: Request,
         csrf: Annotated[str, Form()] = "",
         username: Annotated[str, Form()] = "",
@@ -274,17 +274,24 @@ def add_connect_page(
     ):
         identity = form_identity(request, csrf)
         try:
-            accounts.save(identity, AccountInput(username=username, pin=pin))
+            await accounts.save(
+                identity, AccountInput(username=username, pin=pin)
+            )
         except ValidationError:
-            return page(
+            return await run_in_threadpool(
+                page,
                 request,
                 identity,
                 error="Enter a valid username and PIN.",
                 status=422,
             )
         except UpstreamError as exc:
-            return page(
-                request, identity, error=exc.detail, status=exc.status_code
+            return await run_in_threadpool(
+                page,
+                request,
+                identity,
+                error=exc.detail,
+                status=exc.status_code,
             )
         return RedirectResponse(
             request.url_for("show_connect").path,

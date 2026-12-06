@@ -154,7 +154,7 @@ def browser_setup(tmp_path, monkeypatch, request, root_path):
             follow_redirects=False,
         )
 
-    def buymeapie(request):
+    async def buymeapie(request):
         if request.url.path == "/bauth":
             scheme, encoded = request.headers["authorization"].split()
             assert scheme == "Basic"
