@@ -154,7 +154,7 @@ def browser_setup(tmp_path, monkeypatch, request, root_path):
             follow_redirects=False,
         )
 
-    async def buymeapie(request):
+    def buymeapie(request):
         if request.url.path == "/bauth":
             scheme, encoded = request.headers["authorization"].split()
             assert scheme == "Basic"
@@ -220,7 +220,7 @@ def test_link_lifecycle_and_user_isolation(browser_setup, root_path):
     assert home.headers["location"] == f"{root_path}/connect"
     alice = Identity(ISSUER, "alice")
     bob = Identity(ISSUER, "bob")
-    store.save(bob, Credentials("bob-private", "0159"))
+    client.portal.call(store.save, bob, Credentials("bob-private", "0159"))
     assert (
         client.post(
             f"{root_path}/connect", data={"username": "alice", "pin": "0159"}
@@ -250,7 +250,7 @@ def test_link_lifecycle_and_user_isolation(browser_setup, root_path):
         ).status_code
         == 403
     )
-    assert store.get(alice) is None
+    assert client.portal.call(store.get, alice) is None
     response = client.post(
         f"{root_path}/connect",
         data={"username": " Alice <test> ", "pin": "0159", "csrf": csrf},
@@ -273,7 +273,7 @@ def test_link_lifecycle_and_user_isolation(browser_setup, root_path):
     )
     assert rejected.status_code == 422
     assert "secret" not in rejected.text
-    assert store.get(alice).username == "Alice <test>"
+    assert client.portal.call(store.get, alice).username == "Alice <test>"
     assert (
         client.post(
             f"{root_path}/connect",
@@ -281,7 +281,7 @@ def test_link_lifecycle_and_user_isolation(browser_setup, root_path):
         ).status_code
         == 200
     )
-    assert store.get(alice).username == "new-alice"
+    assert client.portal.call(store.get, alice).username == "new-alice"
 
     assert client.post(f"{root_path}/connect/unlink").status_code == 403
     unlinked = client.post(
@@ -291,8 +291,8 @@ def test_link_lifecycle_and_user_isolation(browser_setup, root_path):
     )
     assert unlinked.status_code == 303
     assert unlinked.headers["location"] == f"{root_path}/connect"
-    assert store.get(alice) is None
-    assert store.get(bob).username == "bob-private"
+    assert client.portal.call(store.get, alice) is None
+    assert client.portal.call(store.get, bob).username == "bob-private"
     assert client.get(f"{root_path}/account", headers=bearer).json() == {
         "linked": False
     }
@@ -406,7 +406,7 @@ def test_debug_login_keeps_a_usable_access_token_after_linking(
         ).status_code
         == 200
     )
-    assert store.get_test_token(token_id) is None
+    assert client.portal.call(store.get_test_token, token_id) is None
     assert login(client, "bob").status_code == 303
     another_session = client.get(f"{root_path}/connect")
     assert token not in another_session.text

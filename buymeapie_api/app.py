@@ -8,7 +8,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
 
 from .accounts import AccountInput, AccountLinks, Name
 from .auth import Identity, TokenValidator
@@ -65,7 +64,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        await run_in_threadpool(store.initialize)
+        await store.initialize()
         yield
 
     app = FastAPI(title="Buy Me a Pie API", version="0.2.1", lifespan=lifespan)
@@ -92,7 +91,7 @@ def create_app(
         )
 
     def require(permission: str):
-        def identity(
+        async def identity(
             auth: Annotated[
                 HTTPAuthorizationCredentials | None, Depends(bearer)
             ],
@@ -103,7 +102,7 @@ def create_app(
                     "Access token required",
                     headers={"WWW-Authenticate": "Bearer"},
                 )
-            return validator.validate(auth.credentials, permission)
+            return await validator.validate(auth.credentials, permission)
 
         return identity
 
@@ -111,18 +110,18 @@ def create_app(
     can_write = require(WRITE)
 
     async def linked_account(identity: Identity) -> Credentials:
-        account = await run_in_threadpool(accounts.get, identity)
+        account = await accounts.get(identity)
         if account is None:
             raise HTTPException(409, "Connect a Buy Me a Pie account first")
         return account
 
     @app.get("/healthz", include_in_schema=False)
-    def health():
+    async def health():
         return {"status": "ok"}
 
     @app.get("/account", response_model=AccountStatus)
-    def account_status(identity: Identity = Depends(can_read)):
-        return AccountStatus(linked=accounts.get(identity) is not None)
+    async def account_status(identity: Identity = Depends(can_read)):
+        return AccountStatus(linked=await accounts.get(identity) is not None)
 
     @app.put("/account", response_model=AccountStatus)
     async def link_account(
@@ -132,8 +131,8 @@ def create_app(
         return AccountStatus(linked=True)
 
     @app.delete("/account", status_code=204)
-    def unlink_account(identity: Identity = Depends(can_write)):
-        accounts.remove(identity)
+    async def unlink_account(identity: Identity = Depends(can_write)):
+        await accounts.remove(identity)
         return Response(status_code=204)
 
     @app.get("/lists", response_model=list[ShoppingList])
@@ -171,7 +170,10 @@ def create_app(
     ):
         account = await linked_account(identity)
         return await upstream.add_item(
-            account, list_id, payload.name, payload.amount
+            account,
+            list_id,
+            payload.name,
+            payload.amount,
         )
 
     @app.put("/lists/{list_id}/items/{item_id}", status_code=204)

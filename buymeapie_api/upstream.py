@@ -90,8 +90,9 @@ class BuyMeAPie:
         async with self.session(
             credentials, verify_login=verify_login
         ) as client:
-            response = await self.request(client, "GET", "/lists")
-            return self.parse(response, list[ShoppingList])
+            return self.parse(
+                await self.request(client, "GET", "/lists"), list[ShoppingList]
+            )
 
     async def create_list(
         self, credentials: Credentials, name: str
