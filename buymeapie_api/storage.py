@@ -1,11 +1,9 @@
-import sqlite3
-from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import time
 
+import aiosqlite
 from cryptography.fernet import Fernet
-from starlette.concurrency import run_in_threadpool
 
 from .auth import Identity
 
@@ -21,42 +19,10 @@ class AccountStore:
         self.path = path
         self.cipher = Fernet(key)
 
-    # Run each SQLite operation, including its whole transaction, on one worker.
     async def initialize(self) -> None:
-        await run_in_threadpool(self._initialize)
-
-    async def save_test_token(
-        self, token_id: str, token: str, expires_at: int
-    ) -> None:
-        await run_in_threadpool(
-            self._save_test_token, token_id, token, expires_at
-        )
-
-    async def get_test_token(self, token_id: str) -> str | None:
-        return await run_in_threadpool(self._get_test_token, token_id)
-
-    async def remove_test_token(self, token_id: str) -> None:
-        await run_in_threadpool(self._remove_test_token, token_id)
-
-    async def save(self, identity: Identity, credentials: Credentials) -> None:
-        await run_in_threadpool(self._save, identity, credentials)
-
-    async def get(self, identity: Identity) -> Credentials | None:
-        return await run_in_threadpool(self._get, identity)
-
-    async def remove(self, identity: Identity) -> None:
-        await run_in_threadpool(self._remove, identity)
-
-    @contextmanager
-    def _connect(self):
-        with closing(sqlite3.connect(self.path, timeout=5)) as connection:
-            with connection:
-                yield connection
-
-    def _initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
-            connection.execute("""
+        async with aiosqlite.connect(self.path) as connection:
+            await connection.execute("""
                 CREATE TABLE IF NOT EXISTS accounts (
                     issuer TEXT NOT NULL,
                     subject TEXT NOT NULL,
@@ -65,44 +31,48 @@ class AccountStore:
                     PRIMARY KEY (issuer, subject)
                 )
                 """)
-            connection.execute("""
+            await connection.execute("""
                 CREATE TABLE IF NOT EXISTS browser_test_tokens (
                     id TEXT PRIMARY KEY,
                     token BLOB NOT NULL,
                     expires_at INTEGER NOT NULL
                 )
                 """)
+            await connection.commit()
 
-    def _save_test_token(
+    async def save_test_token(
         self, token_id: str, token: str, expires_at: int
     ) -> None:
-        with self._connect() as connection:
-            connection.execute(
+        async with aiosqlite.connect(self.path) as connection:
+            await connection.execute(
                 "DELETE FROM browser_test_tokens WHERE expires_at <= ?",
                 (int(time()),),
             )
-            connection.execute(
+            await connection.execute(
                 "INSERT INTO browser_test_tokens VALUES (?, ?, ?)",
                 (token_id, self.cipher.encrypt(token.encode()), expires_at),
             )
+            await connection.commit()
 
-    def _get_test_token(self, token_id: str) -> str | None:
-        with self._connect() as connection:
-            row = connection.execute(
+    async def get_test_token(self, token_id: str) -> str | None:
+        async with aiosqlite.connect(self.path) as connection:
+            async with connection.execute(
                 "SELECT token FROM browser_test_tokens WHERE id = ? AND expires_at > ?",
                 (token_id, int(time())),
-            ).fetchone()
+            ) as cursor:
+                row = await cursor.fetchone()
         return self.cipher.decrypt(row[0]).decode() if row else None
 
-    def _remove_test_token(self, token_id: str) -> None:
-        with self._connect() as connection:
-            connection.execute(
+    async def remove_test_token(self, token_id: str) -> None:
+        async with aiosqlite.connect(self.path) as connection:
+            await connection.execute(
                 "DELETE FROM browser_test_tokens WHERE id = ?", (token_id,)
             )
+            await connection.commit()
 
-    def _save(self, identity: Identity, credentials: Credentials) -> None:
-        with self._connect() as connection:
-            connection.execute(
+    async def save(self, identity: Identity, credentials: Credentials) -> None:
+        async with aiosqlite.connect(self.path) as connection:
+            await connection.execute(
                 """
                 INSERT INTO accounts (issuer, subject, username, pin)
                 VALUES (?, ?, ?, ?)
@@ -117,13 +87,15 @@ class AccountStore:
                     self.cipher.encrypt(credentials.pin.encode()),
                 ),
             )
+            await connection.commit()
 
-    def _get(self, identity: Identity) -> Credentials | None:
-        with self._connect() as connection:
-            row = connection.execute(
+    async def get(self, identity: Identity) -> Credentials | None:
+        async with aiosqlite.connect(self.path) as connection:
+            async with connection.execute(
                 "SELECT username, pin FROM accounts WHERE issuer = ? AND subject = ?",
                 (identity.issuer, identity.subject),
-            ).fetchone()
+            ) as cursor:
+                row = await cursor.fetchone()
         if row is None:
             return None
         username, pin = row
@@ -132,9 +104,10 @@ class AccountStore:
             self.cipher.decrypt(pin).decode(),
         )
 
-    def _remove(self, identity: Identity) -> None:
-        with self._connect() as connection:
-            connection.execute(
+    async def remove(self, identity: Identity) -> None:
+        async with aiosqlite.connect(self.path) as connection:
+            await connection.execute(
                 "DELETE FROM accounts WHERE issuer = ? AND subject = ?",
                 (identity.issuer, identity.subject),
             )
+            await connection.commit()
