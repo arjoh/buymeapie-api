@@ -1,12 +1,13 @@
 from typing import Annotated
 
+from buymeapy import Credentials
+from buymeapy.aio import Client as BuyMeAPieClient
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
 
 from .auth import Identity
-from .storage import AccountStore, Credentials
-from .upstream import BuyMeAPie
+from .storage import AccountStore
 
 Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)
@@ -19,7 +20,7 @@ class AccountInput(BaseModel):
 
 
 class AccountLinks:
-    def __init__(self, store: AccountStore, upstream: BuyMeAPie):
+    def __init__(self, store: AccountStore, upstream: BuyMeAPieClient):
         self.store = store
         self.upstream = upstream
 

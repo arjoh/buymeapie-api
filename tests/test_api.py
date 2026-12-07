@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import httpx2
 import jwt
 import pytest
+from buymeapy.aio import Client as BuyMeAPieClient
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -14,7 +15,6 @@ from fastapi.testclient import TestClient
 from buymeapie_api.app import create_app
 from buymeapie_api.auth import TokenValidator
 from buymeapie_api.storage import AccountStore
-from buymeapie_api.upstream import BuyMeAPie
 
 ISSUER = "https://id.example.test"
 AUDIENCE = "https://groceries.example.test"
@@ -91,7 +91,7 @@ def api(tmp_path, oauth):
 
     with TestClient(
         create_app(
-            validator, store, BuyMeAPie(httpx2.MockTransport(buymeapie))
+            validator, store, BuyMeAPieClient(httpx2.MockTransport(buymeapie))
         )
     ) as client:
         yield client, headers, calls, store.path
@@ -287,7 +287,7 @@ def test_upstream_requests_overlap_with_isolated_credentials(tmp_path, oauth):
                 return httpx2.Response(200)
             return httpx2.Response(200, json=[{"id": 1, "name": username}])
 
-        upstream = BuyMeAPie(httpx2.MockTransport(buymeapie))
+        upstream = BuyMeAPieClient(httpx2.MockTransport(buymeapie))
         app = create_app(validator, store, upstream)
         async with (
             app.router.lifespan_context(app),

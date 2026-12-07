@@ -127,6 +127,26 @@ jupyter = ["ipython (>=7.8.0)", "tokenize-rt (>=3.2.0)"]
 uvloop = ["uvloop (>=0.15.2) ; sys_platform != \"win32\"", "winloop (>=0.5.0) ; sys_platform == \"win32\""]
 
 [[package]]
+name = "buymeapy"
+version = "0.1.0"
+description = "Unofficial Python client for Buy Me a Pie shopping lists"
+optional = false
+python-versions = ">=3.14,<4"
+groups = ["main"]
+files = []
+develop = false
+
+[package.dependencies]
+httpx2 = ">=2.18,<3"
+pydantic = ">=2.12,<3"
+
+[package.source]
+type = "git"
+url = "https://github.com/arjoh/buymeapy.git"
+reference = "294f964f8ee20936dee5e70848e94905ecc5406b"
+resolved_reference = "294f964f8ee20936dee5e70848e94905ecc5406b"
+
+[[package]]
 name = "cffi"
 version = "2.1.1"
 description = "Foreign Function Interface for Python calling C code."
@@ -1676,4 +1696,4 @@ anyio = ">=3.0.0"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<4"
-content-hash = "3631e7802ee3fffd80c5851538a7e56b39d1307b5b877f8aeebc345c637eb434"
+content-hash = "fd64797001f6d0f3f9a5169affd3786da3604081a3973e1209fd2d109fe0884a"

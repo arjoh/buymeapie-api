@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import httpx2
 import jwt
 from authlib.integrations.starlette_client import OAuth, OAuthError
+from buymeapy import UpstreamError
 from fastapi import APIRouter, FastAPI, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -18,7 +19,6 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from .accounts import AccountInput, AccountLinks
 from .auth import Identity, TokenValidator
-from .upstream import UpstreamError
 
 CONNECT = "/connect"
 SESSION_MAX_AGE = 3600
