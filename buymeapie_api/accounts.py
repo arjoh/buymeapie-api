@@ -23,18 +23,18 @@ class AccountLinks:
         self.store = store
         self.upstream = upstream
 
-    def get(self, identity: Identity) -> Credentials | None:
+    async def get(self, identity: Identity) -> Credentials | None:
         try:
-            return self.store.get(identity)
+            return await self.store.get(identity)
         except InvalidToken:
             raise HTTPException(
                 500, "Stored credentials cannot be decrypted"
             ) from None
 
-    def save(self, identity: Identity, payload: AccountInput) -> None:
+    async def save(self, identity: Identity, payload: AccountInput) -> None:
         account = Credentials(payload.username, payload.pin.get_secret_value())
-        self.upstream.lists(account, verify_login=True)
-        self.store.save(identity, account)
+        await self.upstream.lists(account, verify_login=True)
+        await self.store.save(identity, account)
 
-    def remove(self, identity: Identity) -> None:
-        self.store.remove(identity)
+    async def remove(self, identity: Identity) -> None:
+        await self.store.remove(identity)

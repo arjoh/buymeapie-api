@@ -14,7 +14,6 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from joserfc.errors import JoseError
 from pydantic import ValidationError
-from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from .accounts import AccountInput, AccountLinks
@@ -137,12 +136,12 @@ def add_connect_page(
         if metadata.get("issuer") != settings.issuer:
             raise OAuthError(description="Unexpected OIDC issuer")
 
-    def page(request: Request, identity=None, *, error=None, status=200):
-        account = accounts.get(identity) if identity else None
+    async def page(request: Request, identity=None, *, error=None, status=200):
+        account = await accounts.get(identity) if identity else None
         token_id = request.session.get("test_token_id")
         test_token = None
         if identity and settings.test_token_audience is not None and token_id:
-            test_token = accounts.store.get_test_token(token_id)
+            test_token = await accounts.store.get_test_token(token_id)
         nonce = token_urlsafe(24) if test_token else None
         headers = HEADERS.copy()
         if nonce:
@@ -177,30 +176,32 @@ def add_connect_page(
             raise HTTPException(403, "Invalid form token", headers=HEADERS)
         return identity
 
-    def validate_test_token(token: str | None, identity: Identity):
+    async def validate_test_token(token: str | None, identity: Identity):
         if not token:
             raise HTTPException(422, "Missing API test token", headers=HEADERS)
         for scope in ("lists:read", "lists:write"):
-            if validator.validate(token, scope) != identity:
+            if await validator.validate(token, scope) != identity:
                 raise HTTPException(
                     403,
                     "API test token belongs to another account",
                     headers=HEADERS,
                 )
 
-    def store_test_token(request: Request, token: str, identity: Identity):
-        validate_test_token(token, identity)
+    async def store_test_token(
+        request: Request, token: str, identity: Identity
+    ):
+        await validate_test_token(token, identity)
         claims = jwt.decode(token, options={"verify_signature": False})
         expires_at = min(int(claims["exp"]), int(time()) + SESSION_MAX_AGE)
         token_id = token_urlsafe(32)
-        accounts.store.save_test_token(token_id, token, expires_at)
+        await accounts.store.save_test_token(token_id, token, expires_at)
         request.session["test_token_id"] = token_id
 
     @router.get("")
     async def show_connect(request: Request):
         identity = identity_from_session(request)
         if identity is not None:
-            return await run_in_threadpool(page, request, identity)
+            return await page(request, identity)
         try:
             await check_issuer()
             options = {}
@@ -213,7 +214,7 @@ def add_connect_page(
                 request, settings.redirect_uri, **options
             )
         except OAuthError, httpx2.HTTPError, ValueError:
-            return page(
+            return await page(
                 request,
                 error="Could not reach the sign-in provider.",
                 status=502,
@@ -239,7 +240,7 @@ def add_connect_page(
                 raise OAuthError(description="Missing OIDC identity")
         except OAuthError, JoseError, httpx2.HTTPError, ValueError:
             request.session.clear()
-            return page(
+            return await page(
                 request, error="Sign-in failed. Please try again.", status=400
             )
         request.session.clear()
@@ -248,12 +249,9 @@ def add_connect_page(
             identity = Identity(settings.issuer, subject)
             access_token = token.get("access_token")
             try:
-                await run_in_threadpool(
-                    store_test_token, request, access_token, identity
-                )
+                await store_test_token(request, access_token, identity)
             except HTTPException:
-                return await run_in_threadpool(
-                    page,
+                return await page(
                     request,
                     identity,
                     status=422,
@@ -266,7 +264,7 @@ def add_connect_page(
         )
 
     @router.post("")
-    def save_link(
+    async def save_link(
         request: Request,
         csrf: Annotated[str, Form()] = "",
         username: Annotated[str, Form()] = "",
@@ -274,16 +272,18 @@ def add_connect_page(
     ):
         identity = form_identity(request, csrf)
         try:
-            accounts.save(identity, AccountInput(username=username, pin=pin))
+            await accounts.save(
+                identity, AccountInput(username=username, pin=pin)
+            )
         except ValidationError:
-            return page(
+            return await page(
                 request,
                 identity,
                 error="Enter a valid username and PIN.",
                 status=422,
             )
         except UpstreamError as exc:
-            return page(
+            return await page(
                 request, identity, error=exc.detail, status=exc.status_code
             )
         return RedirectResponse(
@@ -293,8 +293,8 @@ def add_connect_page(
         )
 
     @router.post("/unlink")
-    def unlink(request: Request, csrf: Annotated[str, Form()] = ""):
-        accounts.remove(form_identity(request, csrf))
+    async def unlink(request: Request, csrf: Annotated[str, Form()] = ""):
+        await accounts.remove(form_identity(request, csrf))
         return RedirectResponse(
             request.url_for("show_connect").path,
             status_code=303,
@@ -302,23 +302,23 @@ def add_connect_page(
         )
 
     @router.post("/logout")
-    def sign_out(request: Request, csrf: Annotated[str, Form()] = ""):
+    async def sign_out(request: Request, csrf: Annotated[str, Form()] = ""):
         form_identity(request, csrf)
         if token_id := request.session.get("test_token_id"):
-            accounts.store.remove_test_token(token_id)
+            await accounts.store.remove_test_token(token_id)
         request.session.clear()
-        return page(request)
+        return await page(request)
 
     if settings.test_token_audience is not None:
 
         @app.post(app.docs_url, include_in_schema=False)
-        def preauthorized_docs(
+        async def preauthorized_docs(
             request: Request,
             csrf: Annotated[str, Form()] = "",
             access_token: Annotated[str, Form()] = "",
         ):
             identity = form_identity(request, csrf)
-            validate_test_token(access_token, identity)
+            await validate_test_token(access_token, identity)
             nonce = token_urlsafe(24)
             return templates.TemplateResponse(
                 request=request,

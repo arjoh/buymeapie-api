@@ -64,7 +64,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        store.initialize()
+        await store.initialize()
         yield
 
     app = FastAPI(title="Buy Me a Pie API", version="0.2.1", lifespan=lifespan)
@@ -91,7 +91,7 @@ def create_app(
         )
 
     def require(permission: str):
-        def identity(
+        async def identity(
             auth: Annotated[
                 HTTPAuthorizationCredentials | None, Depends(bearer)
             ],
@@ -102,77 +102,90 @@ def create_app(
                     "Access token required",
                     headers={"WWW-Authenticate": "Bearer"},
                 )
-            return validator.validate(auth.credentials, permission)
+            return await validator.validate(auth.credentials, permission)
 
         return identity
 
     can_read = require(READ)
     can_write = require(WRITE)
 
-    def linked_account(identity: Identity) -> Credentials:
-        account = accounts.get(identity)
+    async def linked_account(identity: Identity) -> Credentials:
+        account = await accounts.get(identity)
         if account is None:
             raise HTTPException(409, "Connect a Buy Me a Pie account first")
         return account
 
     @app.get("/healthz", include_in_schema=False)
-    def health():
+    async def health():
         return {"status": "ok"}
 
     @app.get("/account", response_model=AccountStatus)
-    def account_status(identity: Identity = Depends(can_read)):
-        return AccountStatus(linked=accounts.get(identity) is not None)
+    async def account_status(identity: Identity = Depends(can_read)):
+        return AccountStatus(linked=await accounts.get(identity) is not None)
 
     @app.put("/account", response_model=AccountStatus)
-    def link_account(
+    async def link_account(
         payload: AccountInput, identity: Identity = Depends(can_write)
     ):
-        accounts.save(identity, payload)
+        await accounts.save(identity, payload)
         return AccountStatus(linked=True)
 
     @app.delete("/account", status_code=204)
-    def unlink_account(identity: Identity = Depends(can_write)):
-        accounts.remove(identity)
+    async def unlink_account(identity: Identity = Depends(can_write)):
+        await accounts.remove(identity)
         return Response(status_code=204)
 
     @app.get("/lists", response_model=list[ShoppingList])
-    def get_lists(identity: Identity = Depends(can_read)):
-        return upstream.lists(linked_account(identity))
+    async def get_lists(identity: Identity = Depends(can_read)):
+        account = await linked_account(identity)
+        return await upstream.lists(account)
 
     @app.post("/lists", response_model=ShoppingList, status_code=201)
-    def create_list(payload: NewList, identity: Identity = Depends(can_write)):
-        return upstream.create_list(linked_account(identity), payload.name)
+    async def create_list(
+        payload: NewList, identity: Identity = Depends(can_write)
+    ):
+        account = await linked_account(identity)
+        return await upstream.create_list(account, payload.name)
 
     @app.delete("/lists/{list_id}", status_code=204)
-    def delete_list(
+    async def delete_list(
         list_id: ResourceId, identity: Identity = Depends(can_write)
     ):
-        upstream.delete_list(linked_account(identity), list_id)
+        account = await linked_account(identity)
+        await upstream.delete_list(account, list_id)
         return Response(status_code=204)
 
     @app.get("/lists/{list_id}/items", response_model=list[Item])
-    def get_items(list_id: ResourceId, identity: Identity = Depends(can_read)):
-        return upstream.items(linked_account(identity), list_id)
+    async def get_items(
+        list_id: ResourceId, identity: Identity = Depends(can_read)
+    ):
+        account = await linked_account(identity)
+        return await upstream.items(account, list_id)
 
     @app.post("/lists/{list_id}/items", response_model=Item, status_code=201)
-    def add_item(
+    async def add_item(
         list_id: ResourceId,
         payload: NewItem,
         identity: Identity = Depends(can_write),
     ):
-        return upstream.add_item(
-            linked_account(identity), list_id, payload.name, payload.amount
+        account = await linked_account(identity)
+        return await upstream.add_item(
+            account,
+            list_id,
+            payload.name,
+            payload.amount,
         )
 
     @app.put("/lists/{list_id}/items/{item_id}", status_code=204)
-    def replace_item(
+    async def replace_item(
         list_id: ResourceId,
         item_id: ResourceId,
         payload: ReplacementItem,
         identity: Identity = Depends(can_write),
     ):
-        upstream.replace_item(
-            linked_account(identity),
+        account = await linked_account(identity)
+        await upstream.replace_item(
+            account,
             list_id,
             item_id,
             payload.name,
@@ -182,12 +195,13 @@ def create_app(
         return Response(status_code=204)
 
     @app.delete("/lists/{list_id}/items/{item_id}", status_code=204)
-    def delete_item(
+    async def delete_item(
         list_id: ResourceId,
         item_id: ResourceId,
         identity: Identity = Depends(can_write),
     ):
-        upstream.delete_item(linked_account(identity), list_id, item_id)
+        account = await linked_account(identity)
+        await upstream.delete_item(account, list_id, item_id)
         return Response(status_code=204)
 
     return app

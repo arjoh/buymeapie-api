@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 import jwt
 from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 
 
 @dataclass(frozen=True)
@@ -16,14 +17,16 @@ class TokenValidator:
         self.audience = audience
         self.keys = jwt.PyJWKClient(jwks_url, timeout=5)
 
-    def validate(self, token: str, permission: str) -> Identity:
+    async def validate(self, token: str, permission: str) -> Identity:
         try:
             if jwt.get_unverified_header(token).get("typ") not in {
                 "at+jwt",
                 "application/at+jwt",
             }:
                 raise jwt.InvalidTokenError("Expected an access token")
-            key = self.keys.get_signing_key_from_jwt(token)
+            key = await run_in_threadpool(
+                self.keys.get_signing_key_from_jwt, token
+            )
             claims = jwt.decode(
                 token,
                 key.key,
