@@ -10,6 +10,8 @@ import httpx2
 import jwt
 import pytest
 from authlib.integrations.starlette_client import OAuth
+from buymeapy import Credentials
+from buymeapy.aio import Client as BuyMeAPieClient
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -17,8 +19,7 @@ from fastapi.testclient import TestClient
 from buymeapie_api.app import create_app
 from buymeapie_api.auth import Identity, TokenValidator
 from buymeapie_api.connect import ConnectSettings
-from buymeapie_api.storage import AccountStore, Credentials
-from buymeapie_api.upstream import BuyMeAPie
+from buymeapie_api.storage import AccountStore
 
 ISSUER = "https://id.example.test"
 ORIGIN = "https://groceries.example.test"
@@ -163,7 +164,7 @@ def browser_setup(tmp_path, monkeypatch, request, root_path):
         return httpx2.Response(200, json=[])
 
     store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
-    upstream = BuyMeAPie(httpx2.MockTransport(buymeapie))
+    upstream = BuyMeAPieClient(httpx2.MockTransport(buymeapie))
     validator = TokenValidator(ISSUER, ORIGIN, metadata["jwks_uri"])
     monkeypatch.setattr(
         validator.keys,

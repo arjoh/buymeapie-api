@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path as FilePath
 from typing import Annotated
 
+from buymeapy import ID_PATTERN, Credentials, Item, ShoppingList, UpstreamError
+from buymeapy.aio import Client as BuyMeAPieClient
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -12,8 +14,7 @@ from pydantic import BaseModel, Field
 from .accounts import AccountInput, AccountLinks, Name
 from .auth import Identity, TokenValidator
 from .connect import ConnectSettings, add_connect_page
-from .storage import AccountStore, Credentials
-from .upstream import ID_PATTERN, BuyMeAPie, Item, ShoppingList, UpstreamError
+from .storage import AccountStore
 
 READ = "lists:read"
 WRITE = "lists:write"
@@ -41,7 +42,7 @@ class ReplacementItem(NewItem):
 def create_app(
     validator: TokenValidator | None = None,
     store: AccountStore | None = None,
-    upstream: BuyMeAPie | None = None,
+    upstream: BuyMeAPieClient | None = None,
 ) -> FastAPI:
     if validator is None:
         issuer = os.environ["OIDC_ISSUER"]
@@ -59,7 +60,7 @@ def create_app(
             FilePath(os.getenv("DATABASE_PATH", "/data/accounts.sqlite3")),
             key_path.read_bytes().strip(),
         )
-    upstream = upstream or BuyMeAPie()
+    upstream = upstream or BuyMeAPieClient()
     accounts = AccountLinks(store, upstream)
 
     @asynccontextmanager

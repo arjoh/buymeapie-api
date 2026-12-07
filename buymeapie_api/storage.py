@@ -1,17 +1,11 @@
-from dataclasses import dataclass
 from pathlib import Path
 from time import time
 
 import aiosqlite
+from buymeapy import Credentials
 from cryptography.fernet import Fernet
 
 from .auth import Identity
-
-
-@dataclass(frozen=True, repr=False)
-class Credentials:
-    username: str
-    pin: str
 
 
 class AccountStore:

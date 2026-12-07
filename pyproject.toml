@@ -7,6 +7,7 @@ readme = "README.md"
 requires-python = ">=3.14,<4"
 dependencies = [
   "aiosqlite>=0.22.1,<1",
+  "buymeapy @ git+https://github.com/arjoh/buymeapy.git@294f964f8ee20936dee5e70848e94905ecc5406b",
   "Authlib>=1.9,<2",
   "cryptography>=50,<52",
   "fastapi>=0.141.1,<1",
