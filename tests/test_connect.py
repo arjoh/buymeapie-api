@@ -156,12 +156,12 @@ def browser_setup(tmp_path, monkeypatch, request, root_path):
         )
 
     def buymeapie(request):
-        if request.url.path == "/bauth":
-            scheme, encoded = request.headers["authorization"].split()
-            assert scheme == "Basic"
-            auth = b64decode(encoded).decode()
-            return httpx2.Response(200 if auth.endswith(":0159") else 401)
-        return httpx2.Response(200, json=[])
+        assert str(request.url) == "https://app.buymeapie.com/bauth"
+        assert request.method == "GET"
+        scheme, encoded = request.headers["authorization"].split()
+        assert scheme == "Basic"
+        auth = b64decode(encoded).decode()
+        return httpx2.Response(200 if auth.endswith(":0159") else 401)
 
     store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
     upstream = BuyMeAPieClient(httpx2.MockTransport(buymeapie))

@@ -238,8 +238,15 @@ their base URL. Keep `OIDC_AUDIENCE` set to the API's registered resource.
 | `DELETE /lists/{list_id}/items/{item_id}` | `lists:write` | Delete an item |
 
 The account request body has `username` and `pin` string fields. The PIN is a
-string so leading zeros are preserved. When creating a list, pass `name`. The
-response includes the new list ID. When adding an item pass `name` and an
+string so leading zeros are preserved. Both `PUT /account` and the connect
+page validate credentials through Buy Me a Pie's `/bauth` endpoint before
+saving them. Rejected credentials return HTTP 422, an upstream timeout returns
+504, and other upstream failures return 502. A failed validation leaves any
+existing connection intact. List and item requests use Basic Auth directly
+against the Buy Me a Pie API.
+
+When creating a list, pass `name`. The response includes the new list ID.
+When adding an item, pass `name` and an
 optional `amount` string. When replacing an item, send its name, amount and
 `purchased` boolean.
 
@@ -305,6 +312,8 @@ a different name for the disposable list.
 ## Development
 
 Use Python 3.14 and Poetry 2.5.2.
+The `buymeapy` dependency is pinned to a commit on its `develop` branch in
+`pyproject.toml` and `poetry.lock`.
 
 ```sh
 poetry sync
