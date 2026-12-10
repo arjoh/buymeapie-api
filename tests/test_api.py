@@ -59,12 +59,25 @@ def api(tmp_path, oauth):
     calls = []
 
     async def buymeapie(request):
-        auth = request.headers["authorization"].split()[1]
+        scheme, auth = request.headers["authorization"].split()
+        assert scheme == "Basic"
         username, pin = base64.b64decode(auth).decode().split(":", 1)
         path = request.url.path
         calls.append((username, request.method, path))
         if path == "/bauth":
+            assert request.url.host == "app.buymeapie.com"
+            if username == "timeout":
+                raise httpx2.ReadTimeout("upstream timed out", request=request)
+            if username == "unavailable":
+                raise httpx2.ConnectError("connection failed", request=request)
+            if username == "server-error":
+                return httpx2.Response(500)
+            if username == "unexpected-response":
+                return httpx2.Response(204)
+            if username == "forbidden":
+                return httpx2.Response(403)
             return httpx2.Response(200 if pin == "0159" else 401)
+        assert request.url.host == "api.buymeapie.com"
         if path == "/lists":
             if pin != "0159":
                 return httpx2.Response(401)
@@ -128,10 +141,7 @@ def test_get_lists_uses_one_upstream_request(api):
     auth = headers()
 
     assert link(client, auth, "alice").status_code == 200
-    assert calls == [
-        ("alice", "GET", "/bauth"),
-        ("alice", "GET", "/lists"),
-    ]
+    assert calls == [("alice", "GET", "/bauth")]
     calls.clear()
 
     assert client.get("/lists", headers=auth).status_code == 200
@@ -139,7 +149,7 @@ def test_get_lists_uses_one_upstream_request(api):
 
 
 def test_link_replacement_and_removal(api):
-    client, headers, _, _ = api
+    client, headers, calls, _ = api
     auth = headers()
     assert link(client, auth, "old-account").status_code == 200
     rejected = link(client, auth, "new-account", "my-secret")
@@ -148,12 +158,62 @@ def test_link_replacement_and_removal(api):
     assert (
         client.get("/lists", headers=auth).json()[0]["name"] == "old-account"
     )
+    calls.clear()
     assert link(client, auth, "new-account").status_code == 200
+    assert calls == [("new-account", "GET", "/bauth")]
     assert (
         client.get("/lists", headers=auth).json()[0]["name"] == "new-account"
     )
     assert client.delete("/account", headers=auth).status_code == 204
     assert client.get("/account", headers=auth).json() == {"linked": False}
+
+
+@pytest.mark.parametrize(
+    ("username", "pin", "status", "detail"),
+    [
+        (
+            "bad-pin",
+            "bad-pin",
+            422,
+            "Buy Me a Pie rejected the account credentials",
+        ),
+        (
+            "forbidden",
+            "0159",
+            422,
+            "Buy Me a Pie rejected the account credentials",
+        ),
+        ("timeout", "0159", 504, "Buy Me a Pie timed out"),
+        ("unavailable", "0159", 502, "Buy Me a Pie is unavailable"),
+        ("server-error", "0159", 502, "Buy Me a Pie request failed"),
+        (
+            "unexpected-response",
+            "0159",
+            502,
+            "Unexpected Buy Me a Pie response",
+        ),
+    ],
+)
+def test_failed_validation_does_not_save_credentials(
+    api, username, pin, status, detail
+):
+    client, headers, calls, _ = api
+    auth = headers()
+
+    failed = link(client, auth, username, pin)
+    assert failed.status_code == status
+    assert failed.json() == {"detail": detail}
+    assert client.get("/account", headers=auth).json() == {"linked": False}
+
+    assert link(client, auth, "old-account").status_code == 200
+    calls.clear()
+    failed = link(client, auth, username, pin)
+    assert failed.status_code == status
+    assert failed.json() == {"detail": detail}
+    assert calls == [(username, "GET", "/bauth")]
+    assert (
+        client.get("/lists", headers=auth).json()[0]["name"] == "old-account"
+    )
 
 
 @pytest.mark.parametrize(
@@ -226,6 +286,7 @@ def test_item_operations(api):
     client, headers, calls, _ = api
     auth = headers()
     assert link(client, auth, "alice").status_code == 200
+    calls.clear()
     assert client.get("/lists/1/items", headers=auth).json() == [
         {"id": 42, "name": "Bananas", "amount": "", "purchased": False}
     ]
@@ -249,7 +310,12 @@ def test_item_operations(api):
         == 204
     )
     assert client.delete(path, headers=auth).status_code == 204
-    assert calls[-1] == ("alice", "DELETE", path)
+    assert calls == [
+        ("alice", "GET", "/lists/1/items"),
+        ("alice", "POST", "/lists/1/items"),
+        ("alice", "PUT", path),
+        ("alice", "DELETE", path),
+    ]
 
 
 def test_validation_does_not_echo_credentials(api):
@@ -271,8 +337,7 @@ def test_upstream_requests_overlap_with_isolated_credentials(tmp_path, oauth):
     calls = {username: [] for username in pins}
 
     async def check_concurrent_requests():
-        # Both requests must reach the same upstream stage before either
-        # can finish. The /lists barrier is reused for the read requests.
+        # Both concurrent requests must reach upstream before either can finish.
         gates = {path: asyncio.Barrier(2) for path in ("/bauth", "/lists")}
 
         async def buymeapie(request):
@@ -322,6 +387,5 @@ def test_upstream_requests_overlap_with_isolated_credentials(tmp_path, oauth):
 
     asyncio.run(check_concurrent_requests())
     assert calls == {
-        username: [("GET", "/bauth"), ("GET", "/lists"), ("GET", "/lists")]
-        for username in pins
+        username: [("GET", "/bauth"), ("GET", "/lists")] for username in pins
     }

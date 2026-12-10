@@ -128,7 +128,7 @@ uvloop = ["uvloop (>=0.15.2) ; sys_platform != \"win32\"", "winloop (>=0.5.0) ; 
 
 [[package]]
 name = "buymeapy"
-version = "0.1.0"
+version = "0.1.4"
 description = "Unofficial Python client for Buy Me a Pie shopping lists"
 optional = false
 python-versions = ">=3.14,<4"
@@ -140,11 +140,14 @@ develop = false
 httpx2 = ">=2.18,<3"
 pydantic = ">=2.12,<3"
 
+[package.extras]
+tui = ["keyring (>=25,<26)", "rich (>=14,<16)", "textual (>=6,<9)"]
+
 [package.source]
 type = "git"
 url = "https://github.com/arjoh/buymeapy.git"
-reference = "294f964f8ee20936dee5e70848e94905ecc5406b"
-resolved_reference = "294f964f8ee20936dee5e70848e94905ecc5406b"
+reference = "a28c245bbabcdc23047884c665f19dab9942ff45"
+resolved_reference = "a28c245bbabcdc23047884c665f19dab9942ff45"
 
 [[package]]
 name = "cffi"
@@ -1696,4 +1699,4 @@ anyio = ">=3.0.0"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<4"
-content-hash = "fd64797001f6d0f3f9a5169affd3786da3604081a3973e1209fd2d109fe0884a"
+content-hash = "b2d1c73b199cb7581e633160d5a128bc07ddf2d483a4c8b1c507069d219fbba8"

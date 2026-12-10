@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from buymeapy import Credentials
+from buymeapy import Credentials, UpstreamError
 from buymeapy.aio import Client as BuyMeAPieClient
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
@@ -34,7 +34,10 @@ class AccountLinks:
 
     async def save(self, identity: Identity, payload: AccountInput) -> None:
         account = Credentials(payload.username, payload.pin.get_secret_value())
-        await self.upstream.lists(account, verify_login=True)
+        if not await self.upstream.credentials_are_valid(account):
+            raise UpstreamError(
+                422, "Buy Me a Pie rejected the account credentials"
+            )
         await self.store.save(identity, account)
 
     async def remove(self, identity: Identity) -> None:
