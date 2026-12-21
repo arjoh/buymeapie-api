@@ -458,7 +458,7 @@ def test_upstream_requests_overlap_with_isolated_credentials(tmp_path, oauth):
 def test_catalog_rest_api_uses_exact_names_and_keeps_accounts_separate(api):
     client, headers, calls, _ = api
     alice, bob = headers(), headers("bob")
-    params = {"name": RESERVED_PRODUCT}
+    path = "/catalog/" + quote(RESERVED_PRODUCT, safe="")
     write = {"group_id": 7, "use_count": 12, "permanent": True}
     assert client.get("/catalog", headers=alice).status_code == 409
     assert link(client, alice, "alice").status_code == 200
@@ -466,9 +466,7 @@ def test_catalog_rest_api_uses_exact_names_and_keeps_accounts_separate(api):
     assert client.get("/catalog", headers=alice).json()[0]["name"] == "alice"
     assert client.get("/catalog", headers=bob).json()[0]["name"] == "bob"
 
-    result = client.put(
-        "/catalog/item", headers=alice, params=params, json=write
-    )
+    result = client.put(path, headers=alice, json=write)
     assert result.status_code == 200
     assert result.json() == {
         "name": RESERVED_PRODUCT,
@@ -479,24 +477,17 @@ def test_catalog_rest_api_uses_exact_names_and_keeps_accounts_separate(api):
     assert calls[-1] == ("alice", "PUT", f"/unique_items/{RESERVED_PRODUCT}")
     result = client.get("/catalog", headers=alice, params={"q": "tEA /?"})
     assert [entry["name"] for entry in result.json()] == [RESERVED_PRODUCT]
-    assert (
-        client.get("/catalog/item", headers=alice, params=params).status_code
-        == 200
-    )
-    assert (
-        client.get("/catalog/item", headers=bob, params=params).status_code
-        == 404
-    )
+    assert client.get(path, headers=alice).status_code == 200
+    assert client.get(path, headers=bob).status_code == 404
     for other_name in (RESERVED_PRODUCT.lower(), RESERVED_PRODUCT.strip()):
         result = client.get(
-            "/catalog/item", headers=alice, params={"name": other_name}
+            "/catalog/" + quote(other_name, safe=""), headers=alice
         )
         assert result.status_code == 404
 
     updated = client.patch(
-        "/catalog/item/group",
+        path,
         headers=alice,
-        params=params,
         json={"group_id": 0},
     )
     assert updated.status_code == 200
@@ -507,20 +498,68 @@ def test_catalog_rest_api_uses_exact_names_and_keeps_accounts_separate(api):
         "last_use": 10.25,
         "updated_at": 25.5,
     }
-    assert (
-        client.delete("/catalog/item", headers=bob, params=params).status_code
-        == 404
-    )
-    assert (
-        client.delete(
-            "/catalog/item", headers=alice, params=params
-        ).status_code
-        == 204
-    )
-    assert (
-        client.get("/catalog/item", headers=alice, params=params).status_code
-        == 404
-    )
+    assert client.delete(path, headers=bob).status_code == 404
+    assert client.delete(path, headers=alice).status_code == 204
+    assert client.get(path, headers=alice).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Bananen",
+        "Crème brûlée 🍌",
+        "Tea / Ginger? + 10% #1 &",
+        "A%2FB%25C%23D",
+        "a/../b",
+        "a//b",
+        "/leading/trailing/",
+        "item/group",
+        " item ",
+    ],
+)
+def test_catalog_product_path_encodes_exact_name_once(api, name):
+    test_client, headers, calls, _ = api
+    auth = headers()
+    assert link(test_client, auth, "alice").status_code == 200
+
+    # ASGITransport models the single URL-decoding pass used by Uvicorn.
+    # Starlette's synchronous TestClient decodes percent escapes twice.
+    async def run():
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=test_client.app),
+            base_url="http://test",
+            headers=auth,
+        ) as client:
+            path = "/catalog/" + quote(name, safe="")
+            payload = {"group_id": 7, "use_count": 12, "permanent": True}
+            created = await client.put(path, json=payload)
+            assert created.status_code == 200
+            assert created.json()["name"] == name
+            assert calls[-1] == ("alice", "PUT", f"/unique_items/{name}")
+            product = await client.get(path)
+            assert product.status_code == 200
+            assert product.json()["name"] == name
+            updated = await client.patch(path, json={"group_id": 0})
+            assert updated.status_code == 200
+            assert updated.json()["name"] == name
+            assert updated.json()["group_id"] == 0
+            assert calls[-1] == ("alice", "PUT", f"/unique_items/{name}")
+            assert (await client.delete(path)).status_code == 204
+            assert calls[-1] == ("alice", "DELETE", f"/unique_items/{name}")
+            assert (await client.get(path)).status_code == 404
+
+    asyncio.run(run())
+
+
+def test_openapi_catalog_item_uses_path_parameter(api):
+    client, _, _, _ = api
+    paths = client.get("/openapi.json").json()["paths"]
+    assert set(paths["/catalog/{name}"]) == {"get", "put", "patch", "delete"}
+    assert "/catalog/item" not in paths
+    for operation in paths["/catalog/{name}"].values():
+        param = next(p for p in operation["parameters"] if p["name"] == "name")
+        assert param["in"] == "path"
+        assert param["required"] is True
 
 
 def test_catalog_permissions_validation_and_upstream_errors(api):
@@ -531,7 +570,7 @@ def test_catalog_permissions_validation_and_upstream_errors(api):
     calls.clear()
     for path in (
         "/catalog",
-        "/catalog/item?name=Coffee",
+        "/catalog/Coffee",
         "/groups",
         "/lists/1/items/grouped",
     ):
@@ -539,7 +578,7 @@ def test_catalog_permissions_validation_and_upstream_errors(api):
         assert client.get(path, headers=write).status_code == 403
     assert (
         client.put(
-            "/catalog/item?name=Coffee",
+            "/catalog/Coffee",
             headers=read,
             json={"group_id": 3, "permanent": False, "use_count": 0},
         ).status_code
@@ -547,33 +586,28 @@ def test_catalog_permissions_validation_and_upstream_errors(api):
     )
     assert (
         client.patch(
-            "/catalog/item/group?name=Coffee",
+            "/catalog/Coffee",
             headers=read,
             json={"group_id": 3},
         ).status_code
         == 403
     )
-    assert (
-        client.delete("/catalog/item?name=Coffee", headers=read).status_code
-        == 403
-    )
-    for name in ("", " ", ".", ".."):
-        result = client.delete(
-            "/catalog/item", headers=write, params={"name": name}
-        )
+    assert client.delete("/catalog/Coffee", headers=read).status_code == 403
+    for name in ("", " ", "%2E", "%2E%2E"):
+        # Encoded dots exercise validation rather than client normalization.
+        result = client.delete(f"/catalog/{name}", headers=write)
         assert result.status_code == 422
     for group_id in (-1, 29, None, "1", True):
         for method, path, body in (
             (
                 client.put,
-                "/catalog/item",
+                "/catalog/Coffee",
                 {"permanent": False, "use_count": 0},
             ),
-            (client.patch, "/catalog/item/group", {}),
+            (client.patch, "/catalog/Coffee", {}),
         ):
             result = method(
                 path,
-                params={"name": "Coffee"},
                 headers=write,
                 json={**body, "group_id": group_id},
             )
@@ -581,9 +615,7 @@ def test_catalog_permissions_validation_and_upstream_errors(api):
     assert calls == []
     for name, status in (("timeout", 504), ("unavailable", 502)):
         assert (
-            client.delete(
-                "/catalog/item", headers=write, params={"name": name}
-            ).status_code
+            client.delete(f"/catalog/{name}", headers=write).status_code
             == status
         )
 

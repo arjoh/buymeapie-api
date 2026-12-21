@@ -60,9 +60,9 @@ def validate_catalog_name(name: str) -> str:
 
 CatalogName = Annotated[
     str,
-    Query(
+    Path(
         min_length=1,
-        description="Exact, case-sensitive product name, URL-encoded as a query value.",
+        description="Exact, case-sensitive product name, URL-encoded as a path.",
     ),
     AfterValidator(validate_catalog_name),
 ]
@@ -229,7 +229,7 @@ def create_app(
         query = q.casefold()
         return [entry for entry in entries if query in entry.name.casefold()]
 
-    @app.get("/catalog/item", response_model=CatalogItem)
+    @app.get("/catalog/{name:path}", response_model=CatalogItem)
     async def get_catalog_item(
         name: CatalogName, identity: Identity = Depends(can_read)
     ):
@@ -240,7 +240,7 @@ def create_app(
                 return entry
         raise HTTPException(404, "Buy Me a Pie catalog product not found")
 
-    @app.put("/catalog/item", response_model=CatalogItem)
+    @app.put("/catalog/{name:path}", response_model=CatalogItem)
     async def put_catalog_item(
         name: CatalogName,
         payload: CatalogReplacement,
@@ -252,7 +252,7 @@ def create_app(
             account, CatalogItem(name=name, **payload.model_dump())
         )
 
-    @app.patch("/catalog/item/group", response_model=CatalogItem)
+    @app.patch("/catalog/{name:path}", response_model=CatalogItem)
     async def set_catalog_group(
         name: CatalogName,
         payload: CatalogGroup,
@@ -265,7 +265,7 @@ def create_app(
         account = await linked_account(identity)
         return await upstream.set_item_group(account, name, payload.group_id)
 
-    @app.delete("/catalog/item", status_code=204)
+    @app.delete("/catalog/{name:path}", status_code=204)
     async def delete_catalog_item(
         name: CatalogName, identity: Identity = Depends(can_write)
     ):

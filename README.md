@@ -239,10 +239,10 @@ their base URL. Keep `OIDC_AUDIENCE` set to the API's registered resource.
 | `GET /lists/{list_id}/items/grouped` | `lists:read` | Read items with effective groups in webapp order |
 | `GET /groups` | `lists:read` | Get group IDs and colors in webapp order |
 | `GET /catalog` | `lists:read` | Read the account catalog or filter with `q` |
-| `GET /catalog/item?name=…` | `lists:read` | Read one catalog product by exact name |
-| `PUT /catalog/item?name=…` | `lists:write` | Create or replace catalog metadata |
-| `PATCH /catalog/item/group?name=…` | `lists:write` | Set a product's account-wide group |
-| `DELETE /catalog/item?name=…` | `lists:write` | Delete a catalog product across the account |
+| `GET /catalog/{name}` | `lists:read` | Read one catalog product by exact name |
+| `PUT /catalog/{name}` | `lists:write` | Create or replace catalog metadata |
+| `PATCH /catalog/{name}` | `lists:write` | Set a product's account-wide group |
+| `DELETE /catalog/{name}` | `lists:write` | Delete a catalog product across the account |
 
 The account request body has `username` and `pin` string fields. The PIN is a
 string so leading zeros are preserved. Both `PUT /account` and the connect
@@ -285,19 +285,35 @@ Catalog responses contain `name`, `group_id`, `use_count`, `permanent`,
 `null`. `GET /groups` returns the ordered `{id, color}` entries, where the
 color is a hex RGB string or `null` for group zero.
 
-Single-product routes use the exact catalog name in the `name` query
-parameter. Case and whitespace matter. URL-encode the value once using
-your HTTP client's query-parameter support. For example, with `BASE_URL`
-and `TOKEN` set, curl encodes the product name for you.
+Single-product routes use the exact catalog name as the resource path.
+Case and whitespace matter. Percent-encode the complete name once as a
+UTF-8 path segment (including slashes). The application captures the
+entire path after `/catalog/`, so encoded slashes, spaces, Unicode and literal
+percent signs are preserved. For example, with `BASE_URL` and `TOKEN` set:
 
 ```sh
-curl --get "$BASE_URL/catalog/item" \
-  -H "Authorization: Bearer $TOKEN" \
-  --data-urlencode 'name=Tea / Ginger? + 10% #1'
+name='Tea / Ginger? + 10% #1'
+encoded=$(printf '%s' "$name" | jq -sRr @uri)
+curl --path-as-is "$BASE_URL/catalog/$encoded" \
+  -H "Authorization: Bearer $TOKEN"
 ```
 
-`PUT /catalog/item` takes `group_id` (0–28), `permanent` (boolean), and
-`use_count` (a nonnegative integer). `PATCH /catalog/item/group` takes
+For Python use `urllib.parse.quote(name, safe="")` and for JavaScript
+`encodeURIComponent(name)`; encode the name, not the entire URL. Do not
+decode the path again in a caller or intermediary. Empty or whitespace-only
+names and the standalone names `.` and `..` are not valid product keys.
+The upstream service may impose additional restrictions on product names.
+
+**Reverse proxies:** forward the original encoded request path without
+normalization or decoding. With a dedicated Nginx Proxy Manager hostname,
+use a proxy target without a replacement URI (e.g.
+`proxy_pass http://buymeapie-api:8000;`). The path-prefix example above
+uses a URI replacement and may normalize encoded slashes or dot segments;
+verify raw-path preservation before using catalog writes through a
+path-prefix proxy. A dedicated hostname is recommended for arbitrary names.
+
+`PUT /catalog/{name}` takes `group_id` (0–28), `permanent` (boolean), and
+`use_count` (a nonnegative integer). `PATCH /catalog/{name}` takes
 `group_id` and preserves the other metadata if the product exists. The
 client can create a catalog entry when setting the group of an unknown
 name. Both operations return the upstream catalog item. A catalog group
@@ -357,10 +373,10 @@ responses. It refuses to modify a pre-existing list and attempts to remove
 only the newly returned list ID during cleanup. Set `SMOKE_PORT` to choose
 a local port or `SMOKE_LIST_NAME` to supply a new disposable list name.
 
-For a manual catalog mutation smoke test, first use `GET /catalog/item`
+For a manual catalog mutation smoke test, first use `GET /catalog/{name}`
 to confirm that a unique disposable product name returns HTTP 404 in the
-disposable account. Create that name with `PUT /catalog/item`, change its
-group with `PATCH /catalog/item/group`, and read it back by its exact name.
+disposable account. Create that name with `PUT /catalog/{name}`, change its
+group with `PATCH /catalog/{name}`, and read it back by its exact name.
 Add only that product to a disposable list. Delete only the product you
 just created, then verify the exact lookup returns HTTP 404. Catalog
 deletion can affect every list that contains the product.
