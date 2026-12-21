@@ -128,13 +128,15 @@ uvloop = ["uvloop (>=0.15.2) ; sys_platform != \"win32\"", "winloop (>=0.5.0) ; 
 
 [[package]]
 name = "buymeapy"
-version = "0.1.4"
+version = "0.2.0"
 description = "Unofficial Python client for Buy Me a Pie shopping lists"
 optional = false
-python-versions = ">=3.14,<4"
+python-versions = "<4,>=3.12"
 groups = ["main"]
-files = []
-develop = false
+files = [
+    {file = "buymeapy-0.2.0-py3-none-any.whl", hash = "sha256:d9dd404098c9e571dd3c66711671366037e86245e59b5681fb52841ada70f473"},
+    {file = "buymeapy-0.2.0.tar.gz", hash = "sha256:ffcbf16e229afdeba7153936aa7b5f44996a29e1a7c535652c67265ee6f29a28"},
+]
 
 [package.dependencies]
 httpx2 = ">=2.18,<3"
@@ -142,12 +144,6 @@ pydantic = ">=2.12,<3"
 
 [package.extras]
 tui = ["keyring (>=25,<26)", "rich (>=14,<16)", "textual (>=6,<9)"]
-
-[package.source]
-type = "git"
-url = "https://github.com/arjoh/buymeapy.git"
-reference = "a28c245bbabcdc23047884c665f19dab9942ff45"
-resolved_reference = "a28c245bbabcdc23047884c665f19dab9942ff45"
 
 [[package]]
 name = "cffi"
@@ -1699,4 +1695,4 @@ anyio = ">=3.0.0"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<4"
-content-hash = "b2d1c73b199cb7581e633160d5a128bc07ddf2d483a4c8b1c507069d219fbba8"
+content-hash = "0d4b09e5caf34612f53ac6c75258c53f3e6dbf17d1a069aabe6dfab0cde786c8"

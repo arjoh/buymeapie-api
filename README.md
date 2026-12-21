@@ -236,6 +236,13 @@ their base URL. Keep `OIDC_AUDIENCE` set to the API's registered resource.
 | `POST /lists/{list_id}/items` | `lists:write` | Add an item |
 | `PUT /lists/{list_id}/items/{item_id}` | `lists:write` | Replace the name, amount and purchased status |
 | `DELETE /lists/{list_id}/items/{item_id}` | `lists:write` | Delete an item |
+| `GET /lists/{list_id}/items/grouped` | `lists:read` | Read items with effective groups in webapp order |
+| `GET /groups` | `lists:read` | Get group IDs and colors in webapp order |
+| `GET /catalog` | `lists:read` | Read the account catalog or filter with `q` |
+| `GET /catalog/item?name=…` | `lists:read` | Read one catalog product by exact name |
+| `PUT /catalog/item?name=…` | `lists:write` | Create or replace catalog metadata |
+| `PATCH /catalog/item/group?name=…` | `lists:write` | Set a product's account-wide group |
+| `DELETE /catalog/item?name=…` | `lists:write` | Delete a catalog product across the account |
 
 The account request body has `username` and `pin` string fields. The PIN is a
 string so leading zeros are preserved. Both `PUT /account` and the connect
@@ -245,10 +252,59 @@ saving them. Rejected credentials return HTTP 422, an upstream timeout returns
 existing connection intact. List and item requests use Basic Auth directly
 against the Buy Me a Pie API.
 
+### Lists and items
+
 When creating a list, pass `name`. The response includes the new list ID.
-When adding an item, pass `name` and an
-optional `amount` string. When replacing an item, send its name, amount and
-`purchased` boolean.
+When adding an item, send its `name` and an optional `amount` string. To add
+an existing catalog product, use its case-sensitive name in the same add-item
+request. List writes continue to trim outer whitespace from item names.
+When replacing an item, send its name, amount and `purchased` boolean.
+
+Both item writes accept an optional integer `group_id` from 0 to 28. Omit
+it to leave the group field out of the upstream request. Send `0` to clear
+the raw group explicitly. JSON `null` returns HTTP 422 before any upstream
+request. Item responses include raw `group_id` and `updated_at` when supplied
+by Buy Me a Pie. Create returns HTTP 201 and the item. Replace returns HTTP 200
+with the updated item if supplied, or HTTP 204 with no body otherwise.
+
+Use the grouped-items endpoint when you need the effective group and webapp
+ordering. Each item retains its raw `group_id` and gains an
+`effective_group_id`. The effective group uses the exact-name catalog match,
+then the raw group if the product is absent, then zero. Outstanding items
+come first, ordered by group and case-insensitive name. Purchased items
+follow, most recently updated first, with missing timestamps last. The
+grouped endpoint reads the catalog once. Existing list reads and item writes
+skip the catalog lookup.
+
+### Catalog and groups
+
+All operations use the current user's linked Buy Me a Pie account.
+`GET /catalog` accepts an optional case-insensitive substring query `q`.
+Catalog responses contain `name`, `group_id`, `use_count`, `permanent`,
+`last_use`, and `updated_at`. Missing upstream timestamps are returned as
+`null`. `GET /groups` returns the ordered `{id, color}` entries, where the
+color is a hex RGB string or `null` for group zero.
+
+Single-product routes use the exact catalog name in the `name` query
+parameter. Case and whitespace matter. URL-encode the value once using
+your HTTP client's query-parameter support. For example, with `BASE_URL`
+and `TOKEN` set, curl encodes the product name for you.
+
+```sh
+curl --get "$BASE_URL/catalog/item" \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'name=Tea / Ginger? + 10% #1'
+```
+
+`PUT /catalog/item` takes `group_id` (0–28), `permanent` (boolean), and
+`use_count` (a nonnegative integer). `PATCH /catalog/item/group` takes
+`group_id` and preserves the other metadata if the product exists. The
+client can create a catalog entry when setting the group of an unknown
+name. Both operations return the upstream catalog item. A catalog group
+change affects the shared product across the account.
+
+**Deleting a catalog product can remove it from multiple shopping lists.**
+Use the list-item delete endpoint to remove only a single list entry.
 
 The Buy Me a Pie client follows the request format documented by the
 [existing community implementation](https://github.com/glitchcrab/buy-me-a-pie-mcp).
@@ -287,33 +343,36 @@ link yet.
 
 Configure the [terminal test client](#test-from-a-terminal) and export the
 same three variables, plus `CREDENTIAL_KEY_FILE` for your local encryption key.
-You can use direnv to load them from `.env`. Then run:
+Use a dedicated disposable Buy Me a Pie account for all mutations. List-item
+writes can create shared catalog products even after the test list is removed.
 
 ```sh
-./scripts/smoke-test.sh
+SMOKE_DISPOSABLE_ACCOUNT=1 ./scripts/smoke-test.sh
 ```
 
-Approve the Pocket ID sign-in when prompted and enter the Buy Me a Pie login
-in your terminal. The script starts its own REST API on port 8001 and uses
-the reserved list name `API smoke test`. If a list with that exact name
-already exists, the script deletes it, including its items, before creating
-an empty list with the same name. The script stops if multiple lists match.
+Approve the Pocket ID sign-in and enter the disposable account's login. The
+script starts a local API, creates a uniquely named test list and item,
+checks list operations, reads groups and the catalog, and checks grouped item
+responses. It refuses to modify a pre-existing list and attempts to remove
+only the newly returned list ID during cleanup. Set `SMOKE_PORT` to choose
+a local port or `SMOKE_LIST_NAME` to supply a new disposable list name.
 
-It uses the new list ID to exercise every REST endpoint, including adding,
-changing, and deleting an item. Then it removes the test list and account link
-and stops the server. It also attempts to remove the new list if a later
-check fails.
+For a manual catalog mutation smoke test, first use `GET /catalog/item`
+to confirm that a unique disposable product name returns HTTP 404 in the
+disposable account. Create that name with `PUT /catalog/item`, change its
+group with `PATCH /catalog/item/group`, and read it back by its exact name.
+Add only that product to a disposable list. Delete only the product you
+just created, then verify the exact lookup returns HTTP 404. Catalog
+deletion can affect every list that contains the product.
 
-The API and login helper inherit the shell environment. The script overrides
-`DATABASE_PATH` for the API process with a fresh temporary
-SQLite file. Set `SMOKE_PORT` if 8001 is in use, or `SMOKE_LIST_NAME` to choose
-a different name for the disposable list.
+The API and login helper inherit the shell environment. The script uses a
+fresh temporary SQLite file for account links.
 
 ## Development
 
 Use Python 3.14 and Poetry 2.5.2.
-The `buymeapy` dependency is pinned to a commit on its `develop` branch in
-`pyproject.toml` and `poetry.lock`.
+The API supports published stable `buymeapy` 0.2.x releases.
+`poetry.lock` records the exact selected version.
 
 ```sh
 poetry sync
