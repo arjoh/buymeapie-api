@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 
+if [ "${SMOKE_DISPOSABLE_ACCOUNT:-}" != 1 ]; then
+    printf '%s\n' 'Use a disposable Buy Me a Pie account and set SMOKE_DISPOSABLE_ACCOUNT=1.' >&2
+    exit 1
+fi
+
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 base_url="http://127.0.0.1:${SMOKE_PORT:-8001}"
@@ -45,10 +50,12 @@ request() {
     status=$(curl -sS --max-time 20 -o "$tmp/response" -w '%{http_code}' \
         -X "$method" -H "Authorization: Bearer ${token:-}" "$@" "$base_url$path")
     printf '%s %s → %s\n' "$method" "$path" "$status"
-    if [ "$status" != "$expected" ]; then
-        cat "$tmp/response" >&2
-        exit 1
-    fi
+    case " $expected " in
+        *" $status "*) ;;
+        *)
+            cat "$tmp/response" >&2
+            exit 1 ;;
+    esac
 }
 
 json() {
@@ -74,23 +81,14 @@ unset account
 json '.linked == true'
 
 request 200 GET /lists
-list_name=$(jq -nr --arg name "${SMOKE_LIST_NAME:-API smoke test}" \
-    '$name | gsub("^\\s+|\\s+$"; "")')
-old_list_id=$(jq -r --arg name "$list_name" '
-    map(select(.name == $name)) |
-    if length > 1 then error("Multiple Buy Me a Pie lists use the test name")
-    elif length == 1 then .[0].id | tostring |
-        if test("^[A-Za-z0-9_-]{1,128}$") then .
-        else error("Unexpected Buy Me a Pie list ID") end
-    else empty end
-' "$tmp/response")
-if [ -n "$old_list_id" ]; then
-    printf 'Removing existing test list %s\n' "$old_list_id"
-    request 204 DELETE "/lists/$old_list_id"
-    request 200 GET /lists
-    json --arg id "$old_list_id" 'all(.[]; (.id | tostring) != $id)'
+list_suffix=${tmp##*/}
+list_name=$(jq -nr \
+    --arg name "${SMOKE_LIST_NAME:-API smoke test $list_suffix}" \
+    '$name | gsub("^\s+|\s+$"; "")')
+if jq -e --arg name "$list_name" 'any(.[]; .name == $name)' "$tmp/response" >/dev/null; then
+    printf '%s\n' 'The test list name already exists. Choose a new disposable name.' >&2
+    exit 1
 fi
-
 cp "$tmp/response" "$tmp/lists"
 request 201 POST /lists -H 'Content-Type: application/json' \
     --data "$(jq -nc --arg name "$list_name" '{name:$name}')"
@@ -107,18 +105,26 @@ json --arg id "$list_id" 'any(.[]; (.id | tostring) == $id)'
 request 200 GET "$items"
 json '. == []'
 
-item_name="API smoke test $(date +%s)"
+request 200 GET /groups
+json 'any(.[]; .id == 0 and .color == null)'
+request 200 GET /catalog
+json 'type == "array"'
+
+item_name="API smoke test $list_suffix"
 request 201 POST "$items" -H 'Content-Type: application/json' \
     --data "$(jq -nc --arg name "$item_name" '{name:$name, amount:"1"}')"
 item_id=$(jq -er '.id | tostring | select(test("^[A-Za-z0-9_-]+$"))' "$tmp/response")
 item_path="$items/$item_id"
 json --arg name "$item_name" '.name == $name and .amount == "1" and .purchased == false'
 
-request 204 PUT "$item_path" -H 'Content-Type: application/json' \
+request "200 204" PUT "$item_path" -H 'Content-Type: application/json' \
     --data "$(jq -nc --arg name "$item_name updated" '{name:$name, amount:"2", purchased:true}')"
 request 200 GET "$items"
 json --arg id "$item_id" --arg name "$item_name updated" \
     'any(.[]; (.id | tostring) == $id and .name == $name and .amount == "2" and .purchased == true)'
+
+request 200 GET "$items?view=grouped"
+json --arg id "$item_id" 'any(.[]; (.id | tostring) == $id and (.effective_group_id | type) == "number")'
 
 request 204 DELETE "$item_path"
 request 200 GET "$items"

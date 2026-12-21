@@ -3,10 +3,12 @@ import base64
 import json
 from time import time
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import httpx2
 import jwt
 import pytest
+from buymeapy import GROUP_COLORS, GROUP_ORDER
 from buymeapy.aio import Client as BuyMeAPieClient
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -18,6 +20,7 @@ from buymeapie_api.storage import AccountStore
 
 ISSUER = "https://id.example.test"
 AUDIENCE = "https://groceries.example.test"
+RESERVED_PRODUCT = " Tea /?#+% & "
 
 
 @pytest.fixture
@@ -57,6 +60,7 @@ def api(tmp_path, oauth):
     validator, headers = oauth
     store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
     calls = []
+    catalogs = {}
 
     async def buymeapie(request):
         scheme, auth = request.headers["authorization"].split()
@@ -90,16 +94,76 @@ def api(tmp_path, oauth):
                 }
                 return httpx2.Response(201, json={"id": "new-list", **body})
             return httpx2.Response(200, json=[{"id": 1, "name": username}])
+        if path == "/unique_items":
+            entries = catalogs.setdefault(
+                username,
+                {
+                    username: {"title": username, "group_id": 7},
+                    "Coffee": {"title": "Coffee", "group_id": 6},
+                },
+            )
+            return httpx2.Response(200, json=list(entries.values()))
+        if path.startswith("/unique_items/"):
+            name = path.removeprefix("/unique_items/")
+            assert (
+                request.url.raw_path
+                == ("/unique_items/" + quote(name, safe="")).encode()
+            )
+            if name == "timeout":
+                raise httpx2.ReadTimeout("upstream timed out", request=request)
+            if name == "unavailable":
+                return httpx2.Response(500)
+            entries = catalogs.setdefault(username, {})
+            if request.method == "DELETE":
+                if entries.pop(name, None) is None:
+                    return httpx2.Response(404)
+                return httpx2.Response(204)
+            body = json.loads(request.content)
+            assert set(body) == {"group_id", "use_count", "permanent"}
+            entries[name] = {
+                "title": name,
+                **body,
+                "last_use": 10.25,
+                "updated_at": 25.5,
+            }
+            return httpx2.Response(200, json=entries[name])
         if path == "/lists/2" or path.startswith("/lists/2/"):
             return httpx2.Response(403)
+        if path == "/lists/grouped/items":
+            return httpx2.Response(
+                200,
+                json=[
+                    {"id": 1, "title": "Coffee", "group_id": 0},
+                    {"id": 2, "title": "coffee", "group_id": 7},
+                    {"id": 3, "title": "unknown"},
+                    {
+                        "id": 4,
+                        "title": "Older",
+                        "is_purchased": True,
+                        "updated_at": 10,
+                    },
+                    {
+                        "id": 5,
+                        "title": "Newer",
+                        "is_purchased": True,
+                        "updated_at": 20.25,
+                    },
+                ],
+            )
+        if path == "/lists/with-response/items/42" and request.method == "PUT":
+            body = json.loads(request.content)
+            assert "group_id" not in body or body["group_id"] == 0
+            return httpx2.Response(
+                200, json={"id": 42, "updated_at": 30.75, **body}
+            )
         if request.method == "GET":
             return httpx2.Response(
                 200, json=[{"id": 42, "title": "Bananas"}, {"deleted": True}]
             )
         if request.method == "POST":
-            return httpx2.Response(
-                201, json={"id": 42, **json.loads(request.content)}
-            )
+            body = json.loads(request.content)
+            assert "group_id" not in body or body["group_id"] == 0
+            return httpx2.Response(201, json={"id": 42, **body})
         return httpx2.Response(204)
 
     with TestClient(
@@ -389,3 +453,275 @@ def test_upstream_requests_overlap_with_isolated_credentials(tmp_path, oauth):
     assert calls == {
         username: [("GET", "/bauth"), ("GET", "/lists")] for username in pins
     }
+
+
+def test_catalog_rest_api_uses_exact_names_and_keeps_accounts_separate(api):
+    client, headers, calls, _ = api
+    alice, bob = headers(), headers("bob")
+    path = "/catalog/" + quote(RESERVED_PRODUCT, safe="")
+    write = {"group_id": 7, "use_count": 12, "permanent": True}
+    assert client.get("/catalog", headers=alice).status_code == 409
+    assert link(client, alice, "alice").status_code == 200
+    assert link(client, bob, "bob").status_code == 200
+    assert client.get("/catalog", headers=alice).json()[0]["name"] == "alice"
+    assert client.get("/catalog", headers=bob).json()[0]["name"] == "bob"
+
+    result = client.put(path, headers=alice, json=write)
+    assert result.status_code == 200
+    assert result.json() == {
+        "name": RESERVED_PRODUCT,
+        **write,
+        "last_use": 10.25,
+        "updated_at": 25.5,
+    }
+    assert calls[-1] == ("alice", "PUT", f"/unique_items/{RESERVED_PRODUCT}")
+    result = client.get("/catalog", headers=alice, params={"q": "tEA /?"})
+    assert [entry["name"] for entry in result.json()] == [RESERVED_PRODUCT]
+    assert client.get(path, headers=alice).status_code == 200
+    assert client.get(path, headers=bob).status_code == 404
+    for other_name in (RESERVED_PRODUCT.lower(), RESERVED_PRODUCT.strip()):
+        result = client.get(
+            "/catalog/" + quote(other_name, safe=""), headers=alice
+        )
+        assert result.status_code == 404
+
+    updated = client.patch(
+        path,
+        headers=alice,
+        json={"group_id": 0},
+    )
+    assert updated.status_code == 200
+    assert updated.json() == {
+        "name": RESERVED_PRODUCT,
+        **write,
+        "group_id": 0,
+        "last_use": 10.25,
+        "updated_at": 25.5,
+    }
+    assert client.delete(path, headers=bob).status_code == 404
+    assert client.delete(path, headers=alice).status_code == 204
+    assert client.get(path, headers=alice).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Bananen",
+        "Crème brûlée 🍌",
+        "Tea / Ginger? + 10% #1 &",
+        "A%2FB%25C%23D",
+        "a/../b",
+        "a//b",
+        "/leading/trailing/",
+        "item/group",
+        " item ",
+    ],
+)
+def test_catalog_product_path_encodes_exact_name_once(api, name):
+    test_client, headers, calls, _ = api
+    auth = headers()
+    assert link(test_client, auth, "alice").status_code == 200
+
+    # ASGITransport models the single URL-decoding pass used by Uvicorn.
+    # Starlette's synchronous TestClient decodes percent escapes twice.
+    async def run():
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=test_client.app),
+            base_url="http://test",
+            headers=auth,
+        ) as client:
+            path = "/catalog/" + quote(name, safe="")
+            payload = {"group_id": 7, "use_count": 12, "permanent": True}
+            created = await client.put(path, json=payload)
+            assert created.status_code == 200
+            assert created.json()["name"] == name
+            assert calls[-1] == ("alice", "PUT", f"/unique_items/{name}")
+            product = await client.get(path)
+            assert product.status_code == 200
+            assert product.json()["name"] == name
+            updated = await client.patch(path, json={"group_id": 0})
+            assert updated.status_code == 200
+            assert updated.json()["name"] == name
+            assert updated.json()["group_id"] == 0
+            assert calls[-1] == ("alice", "PUT", f"/unique_items/{name}")
+            assert (await client.delete(path)).status_code == 204
+            assert calls[-1] == ("alice", "DELETE", f"/unique_items/{name}")
+            assert (await client.get(path)).status_code == 404
+
+    asyncio.run(run())
+
+
+def test_openapi_catalog_item_uses_path_parameter(api):
+    client, _, _, _ = api
+    paths = client.get("/openapi.json").json()["paths"]
+    assert set(paths["/catalog/{name}"]) == {"get", "put", "patch", "delete"}
+    assert "/catalog/item" not in paths
+    for operation in paths["/catalog/{name}"].values():
+        param = next(p for p in operation["parameters"] if p["name"] == "name")
+        assert param["in"] == "path"
+        assert param["required"] is True
+
+
+def test_catalog_permissions_validation_and_upstream_errors(api):
+    client, headers, calls, _ = api
+    auth = headers()
+    read, write = headers(scope="lists:read"), headers(scope="lists:write")
+    assert link(client, auth, "alice").status_code == 200
+    calls.clear()
+    for path in (
+        "/catalog",
+        "/catalog/Coffee",
+        "/groups",
+        "/lists/1/items?view=grouped",
+    ):
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers=write).status_code == 403
+    assert (
+        client.put(
+            "/catalog/Coffee",
+            headers=read,
+            json={"group_id": 3, "permanent": False, "use_count": 0},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            "/catalog/Coffee",
+            headers=read,
+            json={"group_id": 3},
+        ).status_code
+        == 403
+    )
+    assert client.delete("/catalog/Coffee", headers=read).status_code == 403
+    for name in ("", " ", "%2E", "%2E%2E"):
+        # Encoded dots exercise validation rather than client normalization.
+        result = client.delete(f"/catalog/{name}", headers=write)
+        assert result.status_code == 422
+    for group_id in (-1, 29, None, "1", True):
+        for method, path, body in (
+            (
+                client.put,
+                "/catalog/Coffee",
+                {"permanent": False, "use_count": 0},
+            ),
+            (client.patch, "/catalog/Coffee", {}),
+        ):
+            result = method(
+                path,
+                headers=write,
+                json={**body, "group_id": group_id},
+            )
+            assert result.status_code == 422
+    assert calls == []
+    for name, status in (("timeout", 504), ("unavailable", 502)):
+        assert (
+            client.delete(f"/catalog/{name}", headers=write).status_code
+            == status
+        )
+
+
+def test_group_metadata_and_opt_in_item_sorting(api):
+    client, headers, calls, _ = api
+    auth = headers()
+    assert link(client, auth, "alice").status_code == 200
+    calls.clear()
+    groups = client.get("/groups", headers=auth).json()
+    assert groups == [
+        {"id": group, "color": GROUP_COLORS.get(group)}
+        for group in GROUP_ORDER
+    ]
+    assert calls == []
+
+    path = "/lists/grouped/items"
+    plain = client.get(path, headers=auth).json()
+    assert [item["id"] for item in plain] == [1, 2, 3, 4, 5]
+    assert plain[0]["group_id"] == 0
+    assert plain[-1]["updated_at"] == 20.25
+    assert "effective_group_id" not in plain[0]
+    assert calls == [("alice", "GET", path)]
+    assert (
+        client.get(path, headers=auth, params={"view": "plain"}).json()
+        == plain
+    )
+    assert calls == [("alice", "GET", path)] * 2
+    invalid = client.get(path, headers=auth, params={"view": "unknown"})
+    assert invalid.status_code == 422
+    assert len(calls) == 2
+    grouped = client.get(path, headers=auth, params={"view": "grouped"}).json()
+    assert [item["id"] for item in grouped] == [2, 1, 3, 5, 4]
+    assert [item["effective_group_id"] for item in grouped] == [7, 6, 0, 0, 0]
+    assert grouped[1]["group_id"] == 0
+    assert "group_id" not in grouped[2]
+    assert calls[2:] == [
+        ("alice", "GET", path),
+        ("alice", "GET", "/unique_items"),
+    ]
+
+
+def test_openapi_grouped_view_is_optional_query_parameter(api):
+    client, _, _, _ = api
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/lists/{list_id}/items/grouped" not in paths
+    operation = paths["/lists/{list_id}/items"]["get"]
+    view = next(p for p in operation["parameters"] if p["name"] == "view")
+    assert view["in"] == "query" and view["required"] is False
+    assert view["schema"]["enum"] == ["plain", "grouped"]
+    assert view["schema"]["default"] == "plain"
+    schema = operation["responses"]["200"]["content"]["application/json"][
+        "schema"
+    ]
+    refs = {branch["items"]["$ref"] for branch in schema["anyOf"]}
+    assert refs == {
+        "#/components/schemas/Item",
+        "#/components/schemas/GroupedItem",
+    }
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_item_group_omission_zero_and_non_nullable_validation(api, method):
+    client, headers, calls, _ = api
+    auth = headers()
+    assert link(client, auth, "alice").status_code == 200
+    calls.clear()
+    path = "/lists/with-response/items"
+    if method == "PUT":
+        path += "/42"
+    payload = {"name": "Tea /?#+%", "amount": "500 g", "purchased": False}
+
+    for invalid in (None, -1, 29, True, "0"):
+        result = client.request(
+            method, path, headers=auth, json={**payload, "group_id": invalid}
+        )
+        assert result.status_code == 422
+    assert calls == []
+
+    omitted = client.request(method, path, headers=auth, json=payload)
+    explicit = client.request(
+        method, path, headers=auth, json={**payload, "group_id": 0}
+    )
+    assert (
+        omitted.status_code
+        == explicit.status_code
+        == (200 if method == "PUT" else 201)
+    )
+    assert omitted.json()["name"] == payload["name"]
+    assert "group_id" not in omitted.json()
+    assert explicit.json()["group_id"] == 0
+    if method == "PUT":
+        assert explicit.json()["updated_at"] == 30.75
+    assert calls == [("alice", method, path)] * 2
+
+
+def test_openapi_item_group_is_omittable_and_non_nullable(api):
+    client, _, _, _ = api
+    document = client.get("/openapi.json").json()
+    schemas = document["components"]["schemas"]
+    for name in ("NewItem", "ReplacementItem"):
+        schema = schemas[name]
+        assert "group_id" not in schema["required"]
+        prop = schema["properties"]["group_id"]
+        assert prop["type"] == "integer"
+        assert prop["minimum"] == 0 and prop["maximum"] == 28
+        assert "default" not in prop
+    replacement = document["paths"]["/lists/{list_id}/items/{item_id}"]["put"]
+    assert {"200", "204", "422"} <= set(replacement["responses"])
