@@ -123,7 +123,7 @@ request 200 GET "$items"
 json --arg id "$item_id" --arg name "$item_name updated" \
     'any(.[]; (.id | tostring) == $id and .name == $name and .amount == "2" and .purchased == true)'
 
-request 200 GET "$items/grouped"
+request 200 GET "$items?view=grouped"
 json --arg id "$item_id" 'any(.[]; (.id | tostring) == $id and (.effective_group_id | type) == "number")'
 
 request 204 DELETE "$item_path"

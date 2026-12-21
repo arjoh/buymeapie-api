@@ -232,11 +232,10 @@ their base URL. Keep `OIDC_AUDIENCE` set to the API's registered resource.
 | `GET /lists` | `lists:read` | Fetch lists |
 | `POST /lists` | `lists:write` | Create an empty list |
 | `DELETE /lists/{list_id}` | `lists:write` | Delete a list and its items |
-| `GET /lists/{list_id}/items` | `lists:read` | Fetch items |
+| `GET /lists/{list_id}/items` | `lists:read` | Fetch items; optional `view=grouped` includes effective groups and webapp order |
 | `POST /lists/{list_id}/items` | `lists:write` | Add an item |
 | `PUT /lists/{list_id}/items/{item_id}` | `lists:write` | Replace the name, amount and purchased status |
 | `DELETE /lists/{list_id}/items/{item_id}` | `lists:write` | Delete an item |
-| `GET /lists/{list_id}/items/grouped` | `lists:read` | Read items with effective groups in webapp order |
 | `GET /groups` | `lists:read` | Get group IDs and colors in webapp order |
 | `GET /catalog` | `lists:read` | Read the account catalog or filter with `q` |
 | `GET /catalog/{name}` | `lists:read` | Read one catalog product by exact name |
@@ -267,13 +266,14 @@ request. Item responses include raw `group_id` and `updated_at` when supplied
 by Buy Me a Pie. Create returns HTTP 201 and the item. Replace returns HTTP 200
 with the updated item if supplied, or HTTP 204 with no body otherwise.
 
-Use the grouped-items endpoint when you need the effective group and webapp
-ordering. Each item retains its raw `group_id` and gains an
+Use `GET /lists/{list_id}/items?view=grouped` when you need the effective
+group and webapp ordering. The default `view=plain` (or omitted view) returns
+the unchanged raw items; other view values return HTTP 422. Each item retains its raw `group_id` and gains an
 `effective_group_id`. The effective group uses the exact-name catalog match,
 then the raw group if the product is absent, then zero. Outstanding items
 come first, ordered by group and case-insensitive name. Purchased items
 follow, most recently updated first, with missing timestamps last. The
-grouped endpoint reads the catalog once. Existing list reads and item writes
+grouped view reads the catalog once. Existing list reads and item writes
 skip the catalog lookup.
 
 ### Catalog and groups

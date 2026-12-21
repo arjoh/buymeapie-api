@@ -1,7 +1,7 @@
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path as FilePath
-from typing import Annotated
+from typing import Annotated, Literal
 
 from buymeapy import (
     GROUP_COLORS,
@@ -300,30 +300,29 @@ def create_app(
 
     @app.get(
         "/lists/{list_id}/items",
-        response_model=list[Item],
+        response_model=list[GroupedItem] | list[Item],
         response_model_exclude_none=True,
     )
     async def get_items(
-        list_id: ResourceId, identity: Identity = Depends(can_read)
+        list_id: ResourceId,
+        identity: Identity = Depends(can_read),
+        view: Annotated[
+            Literal["plain", "grouped"],
+            Query(
+                description="Use grouped for effective groups and webapp order."
+            ),
+        ] = "plain",
     ):
-        account = await linked_account(identity)
-        return await upstream.items(account, list_id)
+        """Read items with `lists:read`.
 
-    @app.get(
-        "/lists/{list_id}/items/grouped",
-        response_model=list[GroupedItem],
-        response_model_exclude_none=True,
-    )
-    async def get_grouped_items(
-        list_id: ResourceId, identity: Identity = Depends(can_read)
-    ):
-        """Read items in webapp order with `lists:read`.
-
-        `group_id` is the raw list-item group. `effective_group_id` prefers
-        the exact-name catalog match, then the raw group, then zero.
+        The plain view returns raw upstream items. In the grouped view,
+        `effective_group_id` prefers the exact-name catalog match,
+        then the raw `group_id`, then zero.
         """
         account = await linked_account(identity)
         items = await upstream.items(account, list_id)
+        if view == "plain":
+            return items
         catalog = {
             entry.name: entry for entry in await upstream.catalog(account)
         }

@@ -572,7 +572,7 @@ def test_catalog_permissions_validation_and_upstream_errors(api):
         "/catalog",
         "/catalog/Coffee",
         "/groups",
-        "/lists/1/items/grouped",
+        "/lists/1/items?view=grouped",
     ):
         assert client.get(path).status_code == 401
         assert client.get(path, headers=write).status_code == 403
@@ -639,15 +639,42 @@ def test_group_metadata_and_opt_in_item_sorting(api):
     assert plain[-1]["updated_at"] == 20.25
     assert "effective_group_id" not in plain[0]
     assert calls == [("alice", "GET", path)]
-    grouped = client.get(f"{path}/grouped", headers=auth).json()
+    assert (
+        client.get(path, headers=auth, params={"view": "plain"}).json()
+        == plain
+    )
+    assert calls == [("alice", "GET", path)] * 2
+    invalid = client.get(path, headers=auth, params={"view": "unknown"})
+    assert invalid.status_code == 422
+    assert len(calls) == 2
+    grouped = client.get(path, headers=auth, params={"view": "grouped"}).json()
     assert [item["id"] for item in grouped] == [2, 1, 3, 5, 4]
     assert [item["effective_group_id"] for item in grouped] == [7, 6, 0, 0, 0]
     assert grouped[1]["group_id"] == 0
     assert "group_id" not in grouped[2]
-    assert calls[1:] == [
+    assert calls[2:] == [
         ("alice", "GET", path),
         ("alice", "GET", "/unique_items"),
     ]
+
+
+def test_openapi_grouped_view_is_optional_query_parameter(api):
+    client, _, _, _ = api
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/lists/{list_id}/items/grouped" not in paths
+    operation = paths["/lists/{list_id}/items"]["get"]
+    view = next(p for p in operation["parameters"] if p["name"] == "view")
+    assert view["in"] == "query" and view["required"] is False
+    assert view["schema"]["enum"] == ["plain", "grouped"]
+    assert view["schema"]["default"] == "plain"
+    schema = operation["responses"]["200"]["content"]["application/json"][
+        "schema"
+    ]
+    refs = {branch["items"]["$ref"] for branch in schema["anyOf"]}
+    assert refs == {
+        "#/components/schemas/Item",
+        "#/components/schemas/GroupedItem",
+    }
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT"])
