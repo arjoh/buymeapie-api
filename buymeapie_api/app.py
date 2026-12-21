@@ -2,6 +2,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path as FilePath
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from buymeapy import (
     GROUP_COLORS,
@@ -39,6 +40,21 @@ READ = "lists:read"
 WRITE = "lists:write"
 ResourceId = Annotated[str, Path(pattern=ID_PATTERN)]
 bearer = HTTPBearer(auto_error=False)
+CREATED_RESOURCE = {
+    201: {
+        "headers": {
+            "Location": {
+                "description": "Path of the created resource, including any API prefix.",
+                "schema": {"type": "string", "format": "uri-reference"},
+            }
+        }
+    }
+}
+
+
+def resource_location(request: Request, route: str, **params: str) -> str:
+    prefix = request.scope.get("root_path", "").rstrip("/")
+    return quote(prefix + request.app.url_path_for(route, **params))
 
 
 class AccountStatus(BaseModel):
@@ -283,12 +299,39 @@ def create_app(
         account = await linked_account(identity)
         return await upstream.lists(account)
 
-    @app.post("/lists", response_model=ShoppingList, status_code=201)
+    @app.get(
+        "/lists/{list_id}",
+        response_model=ShoppingList,
+        responses={404: {"description": "List not found"}},
+    )
+    async def get_list(
+        list_id: ResourceId, identity: Identity = Depends(can_read)
+    ):
+        """Read one list by exact ID with `lists:read`."""
+        account = await linked_account(identity)
+        for shopping_list in await upstream.lists(account):
+            if str(shopping_list.id) == list_id:
+                return shopping_list
+        raise HTTPException(404, "Buy Me a Pie list not found")
+
+    @app.post(
+        "/lists",
+        response_model=ShoppingList,
+        status_code=201,
+        responses=CREATED_RESOURCE,
+    )
     async def create_list(
-        payload: NewList, identity: Identity = Depends(can_write)
+        payload: NewList,
+        request: Request,
+        response: Response,
+        identity: Identity = Depends(can_write),
     ):
         account = await linked_account(identity)
-        return await upstream.create_list(account, payload.name)
+        shopping_list = await upstream.create_list(account, payload.name)
+        response.headers["Location"] = resource_location(
+            request, "get_list", list_id=str(shopping_list.id)
+        )
+        return shopping_list
 
     @app.delete("/lists/{list_id}", status_code=204)
     async def delete_list(
@@ -336,25 +379,50 @@ def create_app(
             )
         ]
 
+    @app.get(
+        "/lists/{list_id}/items/{item_id}",
+        response_model=Item,
+        response_model_exclude_none=True,
+        responses={404: {"description": "Item or list not found"}},
+    )
+    async def get_item(
+        list_id: ResourceId,
+        item_id: ResourceId,
+        identity: Identity = Depends(can_read),
+    ):
+        """Read one list item by exact ID with `lists:read`."""
+        account = await linked_account(identity)
+        for item in await upstream.items(account, list_id):
+            if str(item.id) == item_id:
+                return item
+        raise HTTPException(404, "Buy Me a Pie list item not found")
+
     @app.post(
         "/lists/{list_id}/items",
         response_model=Item,
         response_model_exclude_none=True,
         status_code=201,
+        responses=CREATED_RESOURCE,
     )
     async def add_item(
         list_id: ResourceId,
         payload: NewItem,
+        request: Request,
+        response: Response,
         identity: Identity = Depends(can_write),
     ):
         account = await linked_account(identity)
-        return await upstream.add_item(
+        item = await upstream.add_item(
             account,
             list_id,
             payload.name,
             payload.amount,
             **payload.group_arguments(),
         )
+        response.headers["Location"] = resource_location(
+            request, "get_item", list_id=list_id, item_id=str(item.id)
+        )
+        return item
 
     @app.put(
         "/lists/{list_id}/items/{item_id}",

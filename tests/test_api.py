@@ -56,11 +56,13 @@ def oauth(mocker):
 
 
 @pytest.fixture
-def api(tmp_path, oauth):
+def api(tmp_path, oauth, request):
     validator, headers = oauth
     store = AccountStore(tmp_path / "accounts.sqlite3", Fernet.generate_key())
     calls = []
     catalogs = {}
+    created_lists = {}
+    created_items = {}
 
     async def buymeapie(request):
         scheme, auth = request.headers["authorization"].split()
@@ -92,8 +94,14 @@ def api(tmp_path, oauth):
                     "items_purchased": 0,
                     "items_not_purchased": 0,
                 }
-                return httpx2.Response(201, json={"id": "new-list", **body})
-            return httpx2.Response(200, json=[{"id": 1, "name": username}])
+                created_lists[username] = {"id": "new-list", **body}
+                return httpx2.Response(201, json=created_lists[username])
+            if username == "list-error":
+                return httpx2.Response(500)
+            lists = [{"id": 1, "name": username}]
+            if username in created_lists:
+                lists.append(created_lists[username])
+            return httpx2.Response(200, json=lists)
         if path == "/unique_items":
             entries = catalogs.setdefault(
                 username,
@@ -129,6 +137,20 @@ def api(tmp_path, oauth):
             return httpx2.Response(200, json=entries[name])
         if path == "/lists/2" or path.startswith("/lists/2/"):
             return httpx2.Response(403)
+        if path == "/lists/new-list/items":
+            if username not in created_lists:
+                return httpx2.Response(403)
+            if request.method == "POST":
+                created_items[username] = {
+                    "id": "Item_007",
+                    **json.loads(request.content),
+                }
+                return httpx2.Response(201, json=created_items[username])
+            if username in created_items:
+                return httpx2.Response(200, json=[created_items[username]])
+            return httpx2.Response(200, json=[])
+        if path == "/lists/item-error/items":
+            raise httpx2.ReadTimeout("upstream timed out", request=request)
         if path == "/lists/grouped/items":
             return httpx2.Response(
                 200,
@@ -169,7 +191,8 @@ def api(tmp_path, oauth):
     with TestClient(
         create_app(
             validator, store, BuyMeAPieClient(httpx2.MockTransport(buymeapie))
-        )
+        ),
+        root_path=getattr(request, "param", ""),
     ) as client:
         yield client, headers, calls, store.path
 
@@ -725,3 +748,123 @@ def test_openapi_item_group_is_omittable_and_non_nullable(api):
         assert "default" not in prop
     replacement = document["paths"]["/lists/{list_id}/items/{item_id}"]["put"]
     assert {"200", "204", "422"} <= set(replacement["responses"])
+
+
+def test_resource_reads_use_exact_ids_and_one_collection_call(api):
+    client, headers, calls, _ = api
+    auth = headers()
+    assert link(client, auth, "alice").status_code == 200
+    calls.clear()
+
+    result = client.get("/lists/1", headers=auth)
+    assert result.status_code == 200
+    assert result.json()["id"] == 1
+    assert result.json()["name"] == "alice"
+    assert client.get("/lists/01", headers=auth).status_code == 404
+
+    item_path = "/lists/1/items"
+    result = client.get(f"{item_path}/42", headers=auth)
+    assert result.status_code == 200
+    assert result.json() == {
+        "id": 42,
+        "name": "Bananas",
+        "amount": "",
+        "purchased": False,
+    }
+    assert client.get(f"{item_path}/042", headers=auth).status_code == 404
+    assert client.get("/lists/2/items/42", headers=auth).status_code == 404
+    assert calls == [
+        ("alice", "GET", "/lists"),
+        ("alice", "GET", "/lists"),
+        ("alice", "GET", item_path),
+        ("alice", "GET", item_path),
+        ("alice", "GET", "/lists/2/items"),
+    ]
+
+
+def test_resource_reads_keep_auth_validation_and_upstream_errors(api):
+    client, headers, calls, _ = api
+    auth = headers()
+    for path in ("/lists/1", "/lists/1/items/42"):
+        assert client.get(path).status_code == 401
+        result = client.get(path, headers=headers(scope="lists:write"))
+        assert result.status_code == 403
+        assert client.get(path, headers=auth).status_code == 409
+    assert calls == []
+    assert link(client, auth, "list-error").status_code == 200
+    calls.clear()
+    assert client.get("/lists/bad!", headers=auth).status_code == 422
+    assert client.get("/lists/1/items/bad!", headers=auth).status_code == 422
+    assert calls == []
+
+    result = client.get("/lists/1", headers=auth)
+    assert result.status_code == 502
+    assert result.json() == {"detail": "Buy Me a Pie request failed"}
+    result = client.get("/lists/item-error/items/42", headers=auth)
+    assert result.status_code == 504
+    assert result.json() == {"detail": "Buy Me a Pie timed out"}
+
+
+@pytest.mark.parametrize(
+    ("api", "expected_prefix"),
+    [
+        ("", ""),
+        ("/groceries", "/groceries"),
+        ("/my groceries", "/my%20groceries"),
+    ],
+    indirect=["api"],
+)
+def test_created_locations_are_readable_and_account_scoped(
+    api, expected_prefix
+):
+    client, headers, calls, _ = api
+    alice, bob = headers(), headers("bob")
+    assert link(client, alice, "alice").status_code == 200
+    assert link(client, bob, "bob").status_code == 200
+    calls.clear()
+
+    created = client.post(
+        "/lists",
+        headers={**alice, "Host": "untrusted.example"},
+        json={"name": "Groceries"},
+    )
+    assert created.status_code == 201
+    list_location = created.headers["Location"]
+    assert list_location == f"{expected_prefix}/lists/new-list"
+    assert client.get(list_location, headers=alice).json() == created.json()
+    assert client.get(list_location, headers=bob).status_code == 404
+    assert (
+        client.get(
+            list_location.removesuffix("new-list") + "NEW-LIST", headers=alice
+        ).status_code
+        == 404
+    )
+
+    items_path = f"{list_location}/items"
+    added = client.post(items_path, headers=alice, json={"name": "Bananas"})
+    assert added.status_code == 201
+    item_location = added.headers["Location"]
+    assert item_location == f"{items_path}/Item_007"
+    assert client.get(item_location, headers=alice).json() == added.json()
+    assert client.get(item_location, headers=bob).status_code == 404
+    assert (
+        client.get(
+            item_location.removesuffix("Item_007") + "item_007", headers=alice
+        ).status_code
+        == 404
+    )
+    assert all(path != "/unique_items" for _, _, path in calls)
+
+
+def test_openapi_documents_locations_and_single_resource_reads(api):
+    client, _, _, _ = api
+    paths = client.get("/openapi.json").json()["paths"]
+    for path in ("/lists", "/lists/{list_id}/items"):
+        location = paths[path]["post"]["responses"]["201"]["headers"][
+            "Location"
+        ]
+        assert location["schema"]["format"] == "uri-reference"
+    for path in ("/lists/{list_id}", "/lists/{list_id}/items/{item_id}"):
+        operation = paths[path]["get"]
+        assert "404" in operation["responses"]
+        assert "lists:read" in operation["description"]
