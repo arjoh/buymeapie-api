@@ -230,10 +230,12 @@ their base URL. Keep `OIDC_AUDIENCE` set to the API's registered resource.
 | `PUT /account` | `lists:write` | Verify and save a username and PIN |
 | `DELETE /account` | `lists:write` | Unlink the current user's Buy Me a Pie account |
 | `GET /lists` | `lists:read` | Fetch lists |
-| `POST /lists` | `lists:write` | Create an empty list |
+| `POST /lists` | `lists:write` | Create an empty list and return its location |
+| `GET /lists/{list_id}` | `lists:read` | Read a list by exact ID |
 | `DELETE /lists/{list_id}` | `lists:write` | Delete a list and its items |
 | `GET /lists/{list_id}/items` | `lists:read` | Fetch items; optional `view=grouped` includes effective groups and webapp order |
-| `POST /lists/{list_id}/items` | `lists:write` | Add an item |
+| `POST /lists/{list_id}/items` | `lists:write` | Add an item and return its location |
+| `GET /lists/{list_id}/items/{item_id}` | `lists:read` | Read a list item by exact ID |
 | `PUT /lists/{list_id}/items/{item_id}` | `lists:write` | Replace the name, amount and purchased status |
 | `DELETE /lists/{list_id}/items/{item_id}` | `lists:write` | Delete an item |
 | `GET /groups` | `lists:read` | Get group IDs and colors in webapp order |
@@ -254,6 +256,14 @@ against the Buy Me a Pie API.
 ### Lists and items
 
 When creating a list, pass `name`. The response includes the new list ID.
+Successful list and item creation return HTTP 201, the created resource in
+the body, and a `Location` path that includes any configured API prefix.
+Follow that path on the same origin with `lists:read` to read the resource.
+
+Single-resource reads match the exact ID returned by the API, preserving
+case and leading zeros. Each lookup uses the relevant upstream collection
+once. A missing resource returns HTTP 404.
+
 When adding an item, send its `name` and an optional `amount` string. To add
 an existing catalog product, use its case-sensitive name in the same add-item
 request. List writes continue to trim outer whitespace from item names.
