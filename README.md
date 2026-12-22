@@ -261,8 +261,16 @@ the body, and a `Location` path that includes any configured API prefix.
 Follow that path on the same origin with `lists:read` to read the resource.
 
 Single-resource reads match the exact ID returned by the API, preserving
-case and leading zeros. Each lookup uses the relevant upstream collection
-once. A missing resource returns HTTP 404.
+case and leading zeros, including IDs containing periods. The shared buymeapy
+ID contract allows 1–128 ASCII letters, digits, underscores, hyphens and
+periods, excluding standalone `.` and `..`. The length limit is inherited
+from the client; the upstream maximum is unverified. Each lookup uses the
+relevant upstream collection once. A missing resource returns HTTP 404.
+
+If a successful upstream create returns an unsupported ID, the API reports
+HTTP 502 (`Unexpected Buy Me a Pie response`) without a `Location` header or
+an automatic retry. Check the collection before retrying: the upstream
+mutation may already have succeeded.
 
 When adding an item, send its `name` and an optional `amount` string. To add
 an existing catalog product, use its case-sensitive name in the same add-item
