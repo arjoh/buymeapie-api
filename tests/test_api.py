@@ -8,7 +8,7 @@ from urllib.parse import quote
 import httpx2
 import jwt
 import pytest
-from buymeapy import GROUP_COLORS, GROUP_ORDER
+from buymeapy import GROUP_COLORS, GROUP_ORDER, ID_PATTERN
 from buymeapy.aio import Client as BuyMeAPieClient
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -63,6 +63,9 @@ def api(tmp_path, oauth, request):
     catalogs = {}
     created_lists = {}
     created_items = {}
+    root_path, list_id, item_id = getattr(
+        request, "param", ("", "new-list", "Item_007")
+    )
 
     async def buymeapie(request):
         scheme, auth = request.headers["authorization"].split()
@@ -94,7 +97,7 @@ def api(tmp_path, oauth, request):
                     "items_purchased": 0,
                     "items_not_purchased": 0,
                 }
-                created_lists[username] = {"id": "new-list", **body}
+                created_lists[username] = {"id": list_id, **body}
                 return httpx2.Response(201, json=created_lists[username])
             if username == "list-error":
                 return httpx2.Response(500)
@@ -137,12 +140,12 @@ def api(tmp_path, oauth, request):
             return httpx2.Response(200, json=entries[name])
         if path == "/lists/2" or path.startswith("/lists/2/"):
             return httpx2.Response(403)
-        if path == "/lists/new-list/items":
+        if path == f"/lists/{list_id}/items":
             if username not in created_lists:
                 return httpx2.Response(403)
             if request.method == "POST":
                 created_items[username] = {
-                    "id": "Item_007",
+                    "id": item_id,
                     **json.loads(request.content),
                 }
                 return httpx2.Response(201, json=created_items[username])
@@ -192,7 +195,7 @@ def api(tmp_path, oauth, request):
         create_app(
             validator, store, BuyMeAPieClient(httpx2.MockTransport(buymeapie))
         ),
-        root_path=getattr(request, "param", ""),
+        root_path=root_path,
     ) as client:
         yield client, headers, calls, store.path
 
@@ -806,16 +809,19 @@ def test_resource_reads_keep_auth_validation_and_upstream_errors(api):
 
 
 @pytest.mark.parametrize(
-    ("api", "expected_prefix"),
+    ("api", "expected_prefix", "list_id", "item_id"),
     [
-        ("", ""),
-        ("/groceries", "/groceries"),
-        ("/my groceries", "/my%20groceries"),
+        ((prefix, list_id, item_id), quote(prefix), list_id, item_id)
+        for prefix in ("", "/groceries", "/my groceries")
+        for list_id, item_id in (
+            ("new-list", "Item_007"),
+            ("00Ab.c_-1", "007.It_em-2"),
+        )
     ],
     indirect=["api"],
 )
 def test_created_locations_are_readable_and_account_scoped(
-    api, expected_prefix
+    api, expected_prefix, list_id, item_id
 ):
     client, headers, calls, _ = api
     alice, bob = headers(), headers("bob")
@@ -829,13 +835,15 @@ def test_created_locations_are_readable_and_account_scoped(
         json={"name": "Groceries"},
     )
     assert created.status_code == 201
+    assert created.json()["id"] == list_id
     list_location = created.headers["Location"]
-    assert list_location == f"{expected_prefix}/lists/new-list"
+    assert list_location == f"{expected_prefix}/lists/{list_id}"
     assert client.get(list_location, headers=alice).json() == created.json()
     assert client.get(list_location, headers=bob).status_code == 404
     assert (
         client.get(
-            list_location.removesuffix("new-list") + "NEW-LIST", headers=alice
+            list_location.removesuffix(list_id) + list_id.upper(),
+            headers=alice,
         ).status_code
         == 404
     )
@@ -843,17 +851,118 @@ def test_created_locations_are_readable_and_account_scoped(
     items_path = f"{list_location}/items"
     added = client.post(items_path, headers=alice, json={"name": "Bananas"})
     assert added.status_code == 201
+    assert added.json()["id"] == item_id
     item_location = added.headers["Location"]
-    assert item_location == f"{items_path}/Item_007"
+    assert item_location == f"{items_path}/{item_id}"
     assert client.get(item_location, headers=alice).json() == added.json()
     assert client.get(item_location, headers=bob).status_code == 404
     assert (
         client.get(
-            item_location.removesuffix("Item_007") + "item_007", headers=alice
+            item_location.removesuffix(item_id) + item_id.lower(),
+            headers=alice,
         ).status_code
         == 404
     )
+    assert ("alice", "POST", f"/lists/{list_id}/items") in calls
+    assert ("alice", "GET", f"/lists/{list_id}/items") in calls
     assert all(path != "/unique_items" for _, _, path in calls)
+
+
+def test_period_ids_preserved_in_item_and_list_mutations(api):
+    client, headers, calls, _ = api
+    auth = headers()
+    assert link(client, auth, "alice").status_code == 200
+    calls.clear()
+    list_path = "/lists/00Ab.c_-1"
+    item_path = f"{list_path}/items/007.It_em-2"
+    assert (
+        client.put(
+            item_path,
+            headers=auth,
+            json={"name": "Bananas", "purchased": True},
+        ).status_code
+        == 204
+    )
+    assert client.delete(item_path, headers=auth).status_code == 204
+    assert client.delete(list_path, headers=auth).status_code == 204
+    assert calls == [
+        ("alice", "PUT", item_path),
+        ("alice", "DELETE", item_path),
+        ("alice", "DELETE", list_path),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("unsafe_id", "status"),
+    [
+        ("%2E", 422),
+        ("%2E%2E", 422),
+        ("bad%2Fid", 404),
+        ("bad%252Fid", 404),
+        ("bad%25252Fid", 422),
+        ("bad%255Cid", 422),
+        ("bad%3Fid", 422),
+        ("bad%23id", 422),
+        ("bad%20id", 422),
+        ("bad%0Aid", 422),
+        ("bad%21id", 422),
+        ("x" * 129, 422),
+    ],
+)
+def test_unsafe_resource_ids_never_reach_upstream(api, unsafe_id, status):
+    client, headers, calls, _ = api
+    auth = headers()
+    assert link(client, auth, "alice").status_code == 200
+    calls.clear()
+    for path in (f"/lists/{unsafe_id}", f"/lists/1/items/{unsafe_id}"):
+        assert client.get(path, headers=auth).status_code == status
+        assert client.delete(path, headers=auth).status_code == status
+    assert (
+        client.post(
+            f"/lists/{unsafe_id}/items", headers=auth, json={"name": "Bananas"}
+        ).status_code
+        == status
+    )
+    assert (
+        client.put(
+            f"/lists/1/items/{unsafe_id}",
+            headers=auth,
+            json={"name": "Bananas", "purchased": True},
+        ).status_code
+        == status
+    )
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("api", "path"),
+    [
+        (("", "..", "Item_007"), "/lists"),
+        (("", "new-list", "bad/id"), "/lists/new-list/items"),
+    ],
+    indirect=["api"],
+)
+def test_unexpected_created_id_returns_502_without_retry(api, path):
+    client, headers, calls, _ = api
+    auth = headers()
+    assert link(client, auth, "alice").status_code == 200
+    if path != "/lists":
+        assert (
+            client.post(
+                "/lists", headers=auth, json={"name": "Groceries"}
+            ).status_code
+            == 201
+        )
+    calls.clear()
+    response = client.post(
+        path,
+        headers=auth,
+        json={"name": "Groceries" if path == "/lists" else "Bananas"},
+    )
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Unexpected Buy Me a Pie response"}
+    assert "Location" not in response.headers
+    assert calls == [("alice", "POST", path)]
 
 
 def test_openapi_documents_locations_and_single_resource_reads(api):
@@ -868,3 +977,8 @@ def test_openapi_documents_locations_and_single_resource_reads(api):
         operation = paths[path]["get"]
         assert "404" in operation["responses"]
         assert "lists:read" in operation["description"]
+        assert all(
+            parameter["schema"]["pattern"] == ID_PATTERN
+            for parameter in operation["parameters"]
+            if parameter["in"] == "path"
+        )

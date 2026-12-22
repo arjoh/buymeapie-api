@@ -38,7 +38,13 @@ from .storage import AccountStore
 
 READ = "lists:read"
 WRITE = "lists:write"
-ResourceId = Annotated[str, Path(pattern=ID_PATTERN)]
+ResourceId = Annotated[
+    str,
+    Path(
+        pattern=ID_PATTERN,
+        description="Exact, case-sensitive resource ID, including periods.",
+    ),
+]
 bearer = HTTPBearer(auto_error=False)
 CREATED_RESOURCE = {
     201: {
